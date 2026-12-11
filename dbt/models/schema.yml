@@ -1,0 +1,65 @@
+version: 2
+
+models:
+  - name: stg_orders
+    description: Standardized order snapshots written by the local staging step.
+    columns:
+      - name: order_id_normalized
+        tests:
+          - not_null
+          - unique
+
+  - name: stg_payments
+    description: Standardized payment attempts; each row retains attempt grain.
+    columns:
+      - name: payment_id_normalized
+        tests:
+          - not_null
+          - unique
+
+  - name: fct_order_contribution
+    description: >
+      Provisional order-grain contribution; excludes costs and funding rules
+      that have not been confirmed by the business.
+    columns:
+      - name: order_id_normalized
+        tests:
+          - not_null
+          - unique
+
+  - name: fct_payment_attempts
+    description: Payment-attempt-grain fact; retries are not summed as revenue.
+    columns:
+      - name: payment_id_normalized
+        tests:
+          - not_null
+          - unique
+
+  - name: fct_delivery_lifecycle
+    description: One row per order with lifecycle intervals and GPS coverage.
+    columns:
+      - name: order_id_normalized
+        tests:
+          - not_null
+          - unique
+
+  - name: agg_delivery_performance_daily
+    description: >
+      Daily order lifecycle metrics by Lisbon order date, restaurant city,
+      and cuisine; no SLA or on-time claim is made.
+
+  - name: agg_marketing_session_stage_coverage_daily
+    description: >
+      Observed stage coverage for sessions that contain an order_placed event;
+      this is not an app-to-order conversion funnel.
+    columns:
+      - name: order_placed_date_lisbon
+        tests:
+          - not_null
+
+  - name: agg_marketing_promo_code_usage_daily
+    description: Descriptive promo-code and order linkage, not attribution.
+    columns:
+      - name: order_placed_date_lisbon
+        tests:
+          - not_null

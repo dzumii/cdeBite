@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Build and validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build local Airflow image
+        run: docker build --tag cdebite-ci .
+
+      - name: Run lint, unit tests, and dbt parse
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace:ro" \
+            --workdir /workspace \
+            --entrypoint bash \
+            cdebite-ci \
+            -euc '
+              python -m venv --system-site-packages /tmp/cdebite-ci-venv
+              /tmp/cdebite-ci-venv/bin/pip install --no-cache-dir \
+                pytest==8.3.4 \
+                ruff==0.9.4
+              RUFF_CACHE_DIR=/tmp/cdebite-ruff-cache \
+                /tmp/cdebite-ci-venv/bin/python -m ruff check src tests dags
+              PYTHONDONTWRITEBYTECODE=1 \
+                /tmp/cdebite-ci-venv/bin/python -m pytest \
+                -q -p no:cacheprovider tests/unit
+              /opt/dbt-venv/bin/dbt parse \
+                --project-dir dbt \
+                --profiles-dir dbt \
+                --target-path /tmp/cdebite-dbt-target \
+                --log-path /tmp/cdebite-dbt-logs \
+                --no-partial-parse
+            '

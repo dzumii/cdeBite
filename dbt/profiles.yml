@@ -1,0 +1,7 @@
+cdebite_local:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "{{ env_var('CDEBITE_DUCKDB_PATH', ':memory:') }}"
+      threads: 1

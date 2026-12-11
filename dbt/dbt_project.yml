@@ -1,0 +1,18 @@
+name: cdebite
+version: "1.0.0"
+config-version: 2
+profile: cdebite_local
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  cdebite:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table

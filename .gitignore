@@ -1,0 +1,25 @@
+.venv/
+.env
+IMPLEMENTATION_GUIDE.md
+__pycache__/
+*.py[cod]
+dbt/.user.yml
+dbt/target/
+dbt/logs/
+airflow/logs/
+
+# Terraform local state, plans, provider cache, and credentials
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+**/tfplan
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json

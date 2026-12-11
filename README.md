@@ -142,3 +142,59 @@ Project submission will close on the `23rd of December, 2026`.
 Github link should be submitted via the link [HERE]().
 
 ###  PLEASE REACH OUT ON SLACK IF CLARIFICATION NEEDED.
+
+## Local development status
+
+The current cost-conscious prototype uses private local Parquet snapshots and
+DuckDB. Its dbt project translates the validated finance, operations, and
+marketing marts and includes grain and key tests. The manual Airflow DAG can
+either reuse local snapshots or refresh the PostgreSQL, S3, and four Sheets
+snapshots first. Refresh is disabled by default to avoid unintentional source
+access. Staging and dbt run only after the selected source path succeeds, and
+a staging quality error prevents dbt from running.
+
+From the repository root, run the dbt models and tests with:
+
+```bash
+PYTHONPATH=src .venv/bin/dbt build --project-dir dbt --profiles-dir dbt
+```
+
+Run the Python unit tests with `.venv/bin/pytest -q tests/unit`.
+
+GitHub Actions runs linting, unit tests, a dbt parse, and a Docker image build
+for pushes and pull requests. The workflow does not publish the image, deploy
+infrastructure, or require source credentials; dbt parsing does not need
+private snapshots.
+
+The corresponding DAG is `dags/cdebite_local_dbt.py`. You can run Airflow
+locally with Docker Compose (no cloud resources are created):
+
+```bash
+AIRFLOW_UID="$(id -u)" docker compose up --build -d
+docker compose ps
+docker compose logs --tail=100 airflow
+```
+
+Retrieve the one-time administrator password with
+`docker compose exec airflow cat /opt/airflow/standalone_admin_password.txt`,
+then open http://localhost:8080 and sign in as `admin`. Trigger
+`cdebite_local_dbt` manually. To refresh sources, set `refresh_sources` to
+`true` in the DAG run configuration; otherwise it uses the existing snapshots.
+
+For source refresh, copy `.env.example` to `.env` and set the spreadsheet IDs.
+Keep the Google service-account key at
+`~/.config/cdebite/sheets-reader.json` with mode `600`; the compose service
+mounts that directory read-only. The AWS profile in `~/.aws` is also mounted
+read-only and should have only the required SSM, source S3, and database access.
+Never put credentials in `.env`, the repository, or the container image. The
+extractors are read-only against source systems and write versioned/private
+snapshots locally.
+The raw snapshot directory is writable so extractors can create versioned local
+snapshots; private staging and DuckDB outputs are persisted under
+`~/.local/share/cdebite`. Source credentials and the AWS/Google config mounts
+remain read-only. Airflow and dbt run in separate Python environments in the
+image to avoid dependency conflicts.
+Airflow metadata is persisted under `~/.local/share/cdebite/airflow`. Stop the
+local service when done with `docker compose down`; it preserves the local
+metadata and data. This prototype does not provision AWS or connect to
+Redshift.

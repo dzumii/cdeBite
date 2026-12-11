@@ -1,0 +1,57 @@
+services:
+  airflow:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cdebite-local-airflow:dev
+    user: "${AIRFLOW_UID:-1000}:0"
+    command: standalone
+    restart: unless-stopped
+    environment:
+      AIRFLOW_HOME: /opt/airflow
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/data/airflow.db
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "False"
+      AIRFLOW__WEBSERVER__WEB_SERVER_HOST: 0.0.0.0
+      AWS_PROFILE: ${AWS_PROFILE:-cdebite-project}
+      AWS_REGION: eu-central-1
+      AWS_DEFAULT_REGION: eu-central-1
+      CDEBITE_PG_SSM_PARAMETER: ${CDEBITE_PG_SSM_PARAMETER:-/production/supabase/database/credentials}
+      CDEBITE_S3_BUCKET: ${CDEBITE_S3_BUCKET:-cde-capstone-project}
+      CDEBITE_RAW_ROOT: /opt/cdebite-data/raw
+      CDEBITE_STAGING_DIR: /opt/cdebite-data/staged
+      CDEBITE_DUCKDB_PATH: /opt/cdebite-data/dbt/local.duckdb
+      CDEBITE_DBT_EXECUTABLE: /opt/dbt-venv/bin/dbt
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/google/sheets-reader.json
+      CDEBITE_SHEETS_COURIER_SHIFTS_ID: ${CDEBITE_SHEETS_COURIER_SHIFTS_ID:-}
+      CDEBITE_SHEETS_COURIER_SHIFTS_WORKSHEET: ${CDEBITE_SHEETS_COURIER_SHIFTS_WORKSHEET:-Sheet1}
+      CDEBITE_SHEETS_MARKETING_CAMPAIGNS_ID: ${CDEBITE_SHEETS_MARKETING_CAMPAIGNS_ID:-}
+      CDEBITE_SHEETS_MARKETING_CAMPAIGNS_WORKSHEET: ${CDEBITE_SHEETS_MARKETING_CAMPAIGNS_WORKSHEET:-Sheet1}
+      CDEBITE_SHEETS_RESTAURANT_CONTRACTS_ID: ${CDEBITE_SHEETS_RESTAURANT_CONTRACTS_ID:-}
+      CDEBITE_SHEETS_RESTAURANT_CONTRACTS_WORKSHEET: ${CDEBITE_SHEETS_RESTAURANT_CONTRACTS_WORKSHEET:-Sheet1}
+      CDEBITE_SHEETS_SUPPORT_REFUNDS_ID: ${CDEBITE_SHEETS_SUPPORT_REFUNDS_ID:-}
+      CDEBITE_SHEETS_SUPPORT_REFUNDS_WORKSHEET: ${CDEBITE_SHEETS_SUPPORT_REFUNDS_WORKSHEET:-Sheet1}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - "${HOME}/.local/share/cdebite/airflow:/opt/airflow/data"
+      - airflow-logs:/opt/airflow/logs
+      - ./dags:/opt/airflow/dags:ro
+      - ./src:/opt/airflow/src:ro
+      - ./dbt:/opt/airflow/dbt
+      - "${HOME}/.aws:/home/airflow/.aws:ro"
+      - "${HOME}/.config/cdebite:/run/secrets/google:ro"
+      - "${HOME}/.local/share/cdebite/raw:/opt/cdebite-data/raw"
+      - "${HOME}/.local/share/cdebite/staged:/opt/cdebite-data/staged"
+      - "${HOME}/.local/share/cdebite/dbt:/opt/cdebite-data/dbt"
+    healthcheck:
+      test: ["CMD-SHELL", "airflow db check"]
+      interval: 30s
+      timeout: 30s
+      retries: 5
+      start_period: 60s
+
+volumes:
+  airflow-logs:

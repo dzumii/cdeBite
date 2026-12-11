@@ -1,0 +1,24 @@
+# Airflow orchestration and source connectors
+apache-airflow==2.10.5
+apache-airflow-providers-amazon==9.2.0
+apache-airflow-providers-google==12.0.0
+apache-airflow-providers-postgres==6.0.0
+
+# Source ingestion and data processing
+boto3==1.36.3
+google-api-python-client==2.160.0
+google-auth==2.38.0
+pandas==2.1.4
+psycopg2-binary==2.9.10
+pyarrow==19.0.0
+duckdb==2.0.1
+
+# Redshift loading and dbt transformations
+dbt-core==1.9.2
+dbt-redshift==1.9.2
+dbt-duckdb==1.9.2
+redshift-connector==2.1.5
+
+# Development and tests
+pytest==8.3.4
+ruff==0.9.4
