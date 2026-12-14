@@ -161,10 +161,11 @@ PYTHONPATH=src .venv/bin/dbt build --project-dir dbt --profiles-dir dbt
 
 Run the Python unit tests with `.venv/bin/pytest -q tests/unit`.
 
-GitHub Actions runs linting, unit tests, a dbt parse, and a Docker image build
-for pushes and pull requests. The workflow does not publish the image, deploy
-infrastructure, or require source credentials; dbt parsing does not need
-private snapshots.
+GitHub Actions runs Terraform formatting and validation, linting, unit tests,
+a dbt parse, and a Docker image build for pushes and pull requests. Terraform
+validation skips backend initialization, so the workflow does not need AWS
+credentials. The workflow does not publish the image or deploy infrastructure;
+dbt parsing does not need private snapshots.
 
 The corresponding DAG is `dags/cdebite_local_dbt.py`. You can run Airflow
 locally with Docker Compose (no cloud resources are created):

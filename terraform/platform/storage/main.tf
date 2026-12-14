@@ -1,6 +1,14 @@
 terraform {
   required_version = ">= 1.10.0"
 
+  backend "s3" {
+    bucket       = "cdebite-tfstate-880425593325-eu-central-1"
+    key          = "platform/storage/terraform.tfstate"
+    region       = "eu-central-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -69,13 +77,21 @@ resource "aws_s3_bucket_lifecycle_configuration" "raw" {
   bucket = aws_s3_bucket.raw.id
 
   rule {
-    id     = "abort-incomplete-multipart-uploads"
+    id     = "raw-object-retention"
     status = "Enabled"
 
     filter {}
 
+    expiration {
+      expired_object_delete_marker = true
+    }
+
     abort_incomplete_multipart_upload {
       days_after_initiation = 7
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 30
     }
   }
 }

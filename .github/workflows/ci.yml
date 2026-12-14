@@ -20,6 +20,21 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Format and validate Terraform
+        run: |
+          terraform fmt -check -recursive terraform
+          terraform -chdir=terraform/bootstrap/state init \
+            -backend=false -input=false -lockfile=readonly
+          terraform -chdir=terraform/bootstrap/state validate
+          terraform -chdir=terraform/platform/storage init \
+            -backend=false -input=false -lockfile=readonly
+          terraform -chdir=terraform/platform/storage validate
+
       - name: Build local Airflow image
         run: docker build --tag cdebite-ci .
 
