@@ -164,6 +164,134 @@ def build_local_staging() -> None:
         )
 
 
+def choose_warehouse_path(**context: Any) -> str:
+    if context["params"]["run_redshift"]:
+        return "publish_warehouse_staging"
+    return "skip_redshift_warehouse"
+
+
+def _required_environment(name: str) -> str:
+    value = os.environ.get(name)
+    if not value:
+        raise ValueError(f"{name} must be set to run the Redshift path")
+    return value
+
+
+def publish_warehouse_staging() -> None:
+    source_dir = str(PROJECT_ROOT / "src")
+    if source_dir not in sys.path:
+        sys.path.insert(0, source_dir)
+
+    import boto3
+
+    from cdebite.ingestion.s3.publish_snapshots import publish_staged_tables
+
+    region = _required_environment("AWS_REGION")
+    profile_name = _required_environment("CDEBITE_RAW_AWS_PROFILE")
+    bucket = _required_environment("CDEBITE_RAW_S3_BUCKET")
+    session = boto3.Session(profile_name=profile_name, region_name=region)
+    result = publish_staged_tables(
+        session.client("s3"),
+        bucket=bucket,
+        staging_root=STAGING_DIR,
+    )
+    print(
+        f"Published staged Parquet to s3://{result['bucket']}/{result['prefix']}/: "
+        f"files={result['file_count']} uploaded={result['uploaded_count']} "
+        f"unchanged={result['unchanged_count']} "
+        f"bytes={result['total_size_bytes']}"
+    )
+
+
+def bootstrap_redshift_access() -> None:
+    source_dir = str(PROJECT_ROOT / "src")
+    if source_dir not in sys.path:
+        sys.path.insert(0, source_dir)
+
+    import boto3
+
+    from cdebite.warehouse.redshift_access import ensure_redshift_access
+
+    region = _required_environment("AWS_REGION")
+    profile_name = _required_environment("CDEBITE_WAREHOUSE_AWS_PROFILE")
+    session = boto3.Session(profile_name=profile_name, region_name=region)
+    ensure_redshift_access(
+        session,
+        region=region,
+        namespace_name=_required_environment("CDEBITE_REDSHIFT_NAMESPACE"),
+        workgroup_name=_required_environment("CDEBITE_REDSHIFT_WORKGROUP"),
+        database=_required_environment("CDEBITE_REDSHIFT_DATABASE"),
+        db_role=_required_environment("CDEBITE_REDSHIFT_DB_ROLE"),
+        db_user=_required_environment("CDEBITE_REDSHIFT_DB_USER"),
+        copy_role_arn=_required_environment("CDEBITE_REDSHIFT_COPY_ROLE_ARN"),
+    )
+    print("Redshift dbt role, staged schemas, and S3 COPY permission are ready.")
+
+
+def run_redshift_fargate_task() -> None:
+    import boto3
+
+    region = _required_environment("AWS_REGION")
+    profile_name = _required_environment("CDEBITE_WAREHOUSE_AWS_PROFILE")
+    cluster = _required_environment("CDEBITE_ECS_CLUSTER")
+    task_definition = _required_environment("CDEBITE_ECS_TASK_DEFINITION")
+    subnets = [
+        subnet.strip()
+        for subnet in _required_environment("CDEBITE_ECS_SUBNET_IDS").split(",")
+        if subnet.strip()
+    ]
+    security_group = _required_environment("CDEBITE_ECS_SECURITY_GROUP_ID")
+    if not subnets:
+        raise ValueError("CDEBITE_ECS_SUBNET_IDS must contain at least one subnet")
+
+    session = boto3.Session(profile_name=profile_name, region_name=region)
+    ecs = session.client("ecs")
+    response = ecs.run_task(
+        cluster=cluster,
+        taskDefinition=task_definition,
+        launchType="FARGATE",
+        count=1,
+        platformVersion="LATEST",
+        networkConfiguration={
+            "awsvpcConfiguration": {
+                "subnets": subnets,
+                "securityGroups": [security_group],
+                "assignPublicIp": "ENABLED",
+            }
+        },
+    )
+    failures = response.get("failures", [])
+    tasks = response.get("tasks", [])
+    if failures or len(tasks) != 1:
+        raise AirflowException(f"ECS could not start the Redshift runner: {failures}")
+
+    task_arn = tasks[0]["taskArn"]
+    waiter = ecs.get_waiter("tasks_stopped")
+    waiter.wait(
+        cluster=cluster,
+        tasks=[task_arn],
+        WaiterConfig={"Delay": 15, "MaxAttempts": 120},
+    )
+    task_response = ecs.describe_tasks(cluster=cluster, tasks=[task_arn])
+    task_failures = task_response.get("failures", [])
+    completed_tasks = task_response.get("tasks", [])
+    if task_failures or len(completed_tasks) != 1:
+        raise AirflowException(
+            f"Could not inspect stopped Redshift runner task: {task_failures}"
+        )
+
+    task = completed_tasks[0]
+    containers = task.get("containers", [])
+    if not containers or containers[0].get("exitCode") != 0:
+        raise AirflowException(
+            "Redshift Fargate runner failed: "
+            f"task_reason={task.get('stoppedReason')!r}, "
+            f"container_reasons="
+            f"{[container.get('reason') for container in containers]!r}"
+        )
+    print(f"Redshift Fargate task completed successfully: {task_arn}")
+
+
 dbt_build_command = "umask 077 && " + shlex.join(
     [
         DBT_EXECUTABLE,
@@ -200,6 +328,14 @@ with DAG(
             description=(
                 "Upload completed local snapshots to the project raw S3 bucket. "
                 "False keeps the pipeline local-only."
+            ),
+        ),
+        "run_redshift": Param(
+            False,
+            type="boolean",
+            description=(
+                "Upload staged Parquet and run dbt against Redshift in Fargate. "
+                "Requires the warehouse resources and runner image to be deployed."
             ),
         ),
     },
@@ -273,6 +409,36 @@ with DAG(
         do_xcom_push=False,
     )
 
+    select_warehouse_path = BranchPythonOperator(
+        task_id="choose_redshift_warehouse",
+        python_callable=choose_warehouse_path,
+    )
+
+    publish_staging = PythonOperator(
+        task_id="publish_warehouse_staging",
+        python_callable=publish_warehouse_staging,
+        do_xcom_push=False,
+    )
+
+    bootstrap_warehouse = PythonOperator(
+        task_id="bootstrap_redshift_access",
+        python_callable=bootstrap_redshift_access,
+        do_xcom_push=False,
+    )
+
+    run_fargate = PythonOperator(
+        task_id="run_redshift_fargate_task",
+        python_callable=run_redshift_fargate_task,
+        execution_timeout=timedelta(minutes=45),
+        do_xcom_push=False,
+    )
+
+    skip_redshift = EmptyOperator(task_id="skip_redshift_warehouse")
+    warehouse_complete = EmptyOperator(
+        task_id="redshift_warehouse_complete",
+        trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
+    )
+
     select_source_path >> [
         postgres_extract,
         s3_copy,
@@ -282,3 +448,6 @@ with DAG(
     [postgres_extract, s3_copy, sheets_extract, reuse_existing] >> sources_ready
     sources_ready >> select_publish_path >> [publish_raw, skip_publish]
     [publish_raw, skip_publish] >> publish_ready >> stage_snapshots >> dbt_build
+    dbt_build >> select_warehouse_path >> [publish_staging, skip_redshift]
+    publish_staging >> bootstrap_warehouse >> run_fargate >> warehouse_complete
+    skip_redshift >> warehouse_complete

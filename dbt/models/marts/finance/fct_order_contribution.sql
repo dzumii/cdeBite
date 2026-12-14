@@ -7,11 +7,11 @@ with contract_matches as (
     from {{ ref('stg_orders') }} as orders
     left join {{ ref('stg_restaurant_contracts') }} as contracts
       on orders.restaurant_id_normalized = contracts.restaurant_id_normalized
-     and timezone('Europe/Lisbon', orders.placed_at)::date
+     and {{ cdebite_local_date('orders.placed_at') }}
             >= contracts.effective_from_date
      and (
             contracts.effective_to_date is null
-            or timezone('Europe/Lisbon', orders.placed_at)::date
+            or {{ cdebite_local_date('orders.placed_at') }}
                 <= contracts.effective_to_date
      )
     group by orders.order_id_normalized
@@ -19,24 +19,26 @@ with contract_matches as (
 refunds_by_order as (
     select
         order_id_normalized,
-        count(*) filter (where status_normalized = 'approved')
+        {{ cdebite_count_if("status_normalized = 'approved'") }}
             as approved_refund_count,
         coalesce(
-            sum(refund_amount_eur_assumed)
-                filter (where status_normalized = 'approved'),
+            sum(case
+                when status_normalized = 'approved'
+                then refund_amount_eur_assumed
+            end),
             0
         ) as approved_refund_amount_eur_assumed,
-        count(*) filter (where status_normalized = 'pending')
+        {{ cdebite_count_if("status_normalized = 'pending'") }}
             as pending_refund_count,
         coalesce(
-            sum(refund_amount_eur_assumed)
-                filter (where status_normalized = 'pending'),
+            sum(case
+                when status_normalized = 'pending'
+                then refund_amount_eur_assumed
+            end),
             0
         ) as pending_refund_exposure_eur_assumed,
-        count(*) filter (
-            where status_normalized not in ('approved', 'pending')
-               or status_normalized is null
-        ) as unclassified_refund_count
+        {{ cdebite_count_if("status_normalized not in ('approved', 'pending')
+               or status_normalized is null") }} as unclassified_refund_count
     from {{ ref('stg_support_refunds') }}
     group by order_id_normalized
 ),
@@ -59,14 +61,14 @@ payments_by_order as (
     select
         order_id_normalized,
         count(*) as payment_attempt_count,
-        count(*) filter (where payment_status_normalized = 'succeeded')
+        {{ cdebite_count_if("payment_status_normalized = 'succeeded'") }}
             as successful_payment_attempt_count,
-        count(*) filter (where payment_status_normalized = 'failed')
+        {{ cdebite_count_if("payment_status_normalized = 'failed'") }}
             as failed_payment_attempt_count,
-        count(*) filter (
-            where payment_status_normalized not in ('succeeded', 'failed')
-               or payment_status_normalized is null
-        ) as unclassified_payment_attempt_count
+        {{ cdebite_count_if(
+            "payment_status_normalized not in ('succeeded', 'failed')
+               or payment_status_normalized is null"
+        ) }} as unclassified_payment_attempt_count
     from {{ ref('stg_payments') }}
     group by order_id_normalized
 ),

@@ -3,7 +3,11 @@ from pathlib import Path
 import pytest
 from botocore.exceptions import ClientError
 
-from cdebite.ingestion.s3.publish_snapshots import publish_snapshots
+from cdebite.ingestion.s3.publish_snapshots import (
+    publish_snapshots,
+    publish_staged_tables,
+)
+from cdebite.transform.local_staging import ALL_STAGE_TABLES
 
 
 class MemoryS3:
@@ -86,4 +90,47 @@ def test_publish_snapshots_refuses_symlinks_and_unsafe_prefixes(tmp_path):
             bucket="project-raw",
             raw_root=raw_root,
             prefix="../outside",
+        )
+
+
+def test_publish_staged_tables_publishes_only_table_data_and_manifests(tmp_path):
+    staging_root = tmp_path / "staged"
+    for table in ALL_STAGE_TABLES:
+        table_dir = staging_root / table
+        table_dir.mkdir(parents=True)
+        (table_dir / "data.parquet").write_bytes(f"data:{table}".encode())
+        (table_dir / "manifest.json").write_text(
+            f'{{"table": "{table}", "columns": []}}\n'
+        )
+    (staging_root / "quality_report.json").write_text('{"status": "passed"}\n')
+    s3 = MemoryS3()
+
+    result = publish_staged_tables(
+        s3,
+        bucket="project-raw",
+        staging_root=staging_root,
+    )
+
+    assert result["file_count"] == 2 * len(ALL_STAGE_TABLES)
+    assert result["uploaded_count"] == result["file_count"]
+    assert result["prefix"] == "warehouse/staging/current"
+    assert all("quality_report.json" not in key for key in s3.uploaded_keys)
+    assert all(key.startswith("warehouse/staging/current/") for key in s3.uploaded_keys)
+
+
+def test_publish_staged_tables_rejects_mismatched_manifest_table(tmp_path):
+    staging_root = tmp_path / "staged"
+    for table in ALL_STAGE_TABLES:
+        table_dir = staging_root / table
+        table_dir.mkdir(parents=True)
+        (table_dir / "data.parquet").write_bytes(b"data")
+        (table_dir / "manifest.json").write_text(
+            '{"table": "wrong", "columns": []}\n'
+        )
+
+    with pytest.raises(ValueError, match="does not match expected table"):
+        publish_staged_tables(
+            MemoryS3(),
+            bucket="project-raw",
+            staging_root=staging_root,
         )

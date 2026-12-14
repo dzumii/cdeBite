@@ -2,6 +2,7 @@ from dags.cdebite_local_dbt import (
     build_local_staging,
     choose_publish_path,
     choose_source_path,
+    choose_warehouse_path,
     dag,
 )
 
@@ -22,6 +23,12 @@ def test_local_dbt_dag_builds_staging_before_dbt_and_has_bounded_retries():
         "project_raw_snapshots_ready",
         "build_local_staging",
         "dbt_build_and_test",
+        "choose_redshift_warehouse",
+        "publish_warehouse_staging",
+        "bootstrap_redshift_access",
+        "run_redshift_fargate_task",
+        "skip_redshift_warehouse",
+        "redshift_warehouse_complete",
     ]
 
     staging = dag.get_task("build_local_staging")
@@ -36,6 +43,12 @@ def test_local_dbt_dag_builds_staging_before_dbt_and_has_bounded_retries():
     assert staging.retries == 2
     assert dbt.retries == 2
     assert dbt.do_xcom_push is False
+    assert dag.get_task("publish_warehouse_staging").downstream_task_ids == {
+        "bootstrap_redshift_access"
+    }
+    assert dag.get_task("run_redshift_fargate_task").execution_timeout.total_seconds() == (
+        45 * 60
+    )
 
 
 def test_source_branch_defaults_to_existing_snapshots_and_can_refresh_all_sources():
@@ -52,6 +65,12 @@ def test_source_branch_defaults_to_existing_snapshots_and_can_refresh_all_source
     )
     assert choose_publish_path(params={"publish_raw_snapshots": True}) == (
         "publish_project_raw_snapshots"
+    )
+    assert choose_warehouse_path(params={"run_redshift": False}) == (
+        "skip_redshift_warehouse"
+    )
+    assert choose_warehouse_path(params={"run_redshift": True}) == (
+        "publish_warehouse_staging"
     )
 
 

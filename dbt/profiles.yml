@@ -1,7 +1,19 @@
 cdebite_local:
-  target: local
+  target: "{{ env_var('CDEBITE_DBT_TARGET', 'local') }}"
   outputs:
     local:
       type: duckdb
       path: "{{ env_var('CDEBITE_DUCKDB_PATH', ':memory:') }}"
       threads: 1
+    redshift:
+      type: redshift
+      method: iam_role
+      host: "{{ env_var('CDEBITE_REDSHIFT_HOST', 'unset') }}"
+      port: 5439
+      database: "{{ env_var('CDEBITE_REDSHIFT_DATABASE', 'cdebite') }}"
+      schema: "{{ env_var('CDEBITE_REDSHIFT_TARGET_SCHEMA', 'analytics') }}"
+      region: "{{ env_var('CDEBITE_REDSHIFT_REGION', 'eu-central-1') }}"
+      is_serverless: true
+      role: "{{ env_var('CDEBITE_REDSHIFT_DB_ROLE', 'cdebite_dbt') }}"
+      threads: 4
+      sslmode: verify-full

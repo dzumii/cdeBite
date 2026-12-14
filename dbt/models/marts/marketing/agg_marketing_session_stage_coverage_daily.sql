@@ -10,20 +10,25 @@ with ordered_sessions as (
 session_stage_times as (
     select
         session_id_normalized,
-        min(event_timestamp)
-            filter (where event_name_normalized = 'app_opened')
+        min(case
+            when event_name_normalized = 'app_opened' then event_timestamp
+        end)
             as app_opened_at,
-        min(event_timestamp)
-            filter (where event_name_normalized = 'restaurant_viewed')
+        min(case
+            when event_name_normalized = 'restaurant_viewed' then event_timestamp
+        end)
             as restaurant_viewed_at,
-        min(event_timestamp)
-            filter (where event_name_normalized = 'item_added')
+        min(case
+            when event_name_normalized = 'item_added' then event_timestamp
+        end)
             as item_added_at,
-        min(event_timestamp)
-            filter (where event_name_normalized = 'checkout_started')
+        min(case
+            when event_name_normalized = 'checkout_started' then event_timestamp
+        end)
             as checkout_started_at,
-        min(event_timestamp)
-            filter (where event_name_normalized = 'order_placed')
+        min(case
+            when event_name_normalized = 'order_placed' then event_timestamp
+        end)
             as order_placed_at
     from {{ ref('stg_app_events') }}
     group by session_id_normalized
@@ -48,39 +53,36 @@ session_progress as (
     join session_stage_times using (session_id_normalized)
 )
 select
-    timezone('Europe/Lisbon', first_order_placed_at)::date
+    {{ cdebite_local_date('first_order_placed_at') }}
         as order_placed_date_lisbon,
     count(*) as ordered_session_count,
     sum(order_placed_event_count) as order_placed_event_count,
-    count(*) filter (where app_opened_at is not null)
+    {{ cdebite_count_if('app_opened_at is not null') }}
         as sessions_with_app_opened,
-    count(*) filter (where restaurant_viewed_at is not null)
+    {{ cdebite_count_if('restaurant_viewed_at is not null') }}
         as sessions_with_restaurant_viewed,
-    count(*) filter (where item_added_at is not null)
+    {{ cdebite_count_if('item_added_at is not null') }}
         as sessions_with_item_added,
-    count(*) filter (where checkout_started_at is not null)
+    {{ cdebite_count_if('checkout_started_at is not null') }}
         as sessions_with_checkout_started,
-    count(*) filter (where order_placed_at is not null)
+    {{ cdebite_count_if('order_placed_at is not null') }}
         as sessions_with_order_placed,
-    count(*) filter (where has_all_observed_stages)
+    {{ cdebite_count_if('has_all_observed_stages') }}
         as sessions_with_all_observed_stages,
-    count(*) filter (
-        where has_all_observed_stages
+    {{ cdebite_count_if("has_all_observed_stages
           and app_opened_at <= restaurant_viewed_at
           and restaurant_viewed_at <= item_added_at
           and item_added_at <= checkout_started_at
-          and checkout_started_at <= order_placed_at
-    ) as sessions_with_all_stages_in_order,
-    count(*) filter (
-        where has_all_observed_stages
+          and checkout_started_at <= order_placed_at") }}
+        as sessions_with_all_stages_in_order,
+    {{ cdebite_count_if("has_all_observed_stages
           and not (
               app_opened_at <= restaurant_viewed_at
               and restaurant_viewed_at <= item_added_at
               and item_added_at <= checkout_started_at
               and checkout_started_at <= order_placed_at
-          )
-    ) as sessions_with_all_stages_out_of_order,
-    count(*) filter (where order_placed_event_count > 1)
+          )") }} as sessions_with_all_stages_out_of_order,
+    {{ cdebite_count_if('order_placed_event_count > 1') }}
         as sessions_with_multiple_order_placed_events
 from session_progress
 group by 1

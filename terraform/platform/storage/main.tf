@@ -153,18 +153,23 @@ resource "aws_iam_role_policy" "raw_snapshot_writer" {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid      = "ListSnapshotPrefix"
+        Sid      = "ListPublishedPrefixes"
         Effect   = "Allow"
         Action   = ["s3:ListBucket", "s3:ListBucketMultipartUploads"]
         Resource = aws_s3_bucket.raw.arn
         Condition = {
           StringLike = {
-            "s3:prefix" = ["snapshots", "snapshots/*"]
+            "s3:prefix" = [
+              "snapshots",
+              "snapshots/*",
+              "warehouse/staging",
+              "warehouse/staging/*",
+            ]
           }
         }
       },
       {
-        Sid    = "ReadAndPublishSnapshots"
+        Sid    = "ReadAndPublishProjectData"
         Effect = "Allow"
         Action = [
           "s3:AbortMultipartUpload",
@@ -172,7 +177,10 @@ resource "aws_iam_role_policy" "raw_snapshot_writer" {
           "s3:ListMultipartUploadParts",
           "s3:PutObject",
         ]
-        Resource = "${aws_s3_bucket.raw.arn}/snapshots/*"
+        Resource = [
+          "${aws_s3_bucket.raw.arn}/snapshots/*",
+          "${aws_s3_bucket.raw.arn}/warehouse/staging/*",
+        ]
       }
     ]
   })

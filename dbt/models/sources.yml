@@ -1,0 +1,19 @@
+version: 2
+
+sources:
+  - name: warehouse_staging
+    schema: raw_stage
+    description: Staged source snapshots loaded from Parquet in S3.
+    tables:
+      - name: stg_couriers
+      - name: stg_order_items
+      - name: stg_orders
+      - name: stg_payments
+      - name: stg_restaurants
+      - name: stg_users
+      - name: stg_app_events
+      - name: stg_driver_gps_pings
+      - name: stg_courier_shifts
+      - name: stg_marketing_campaigns
+      - name: stg_restaurant_contracts
+      - name: stg_support_refunds

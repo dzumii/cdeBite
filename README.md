@@ -207,5 +207,46 @@ remain read-only. Airflow and dbt run in separate Python environments in the
 image to avoid dependency conflicts.
 Airflow metadata is persisted under `~/.local/share/cdebite/airflow`. Stop the
 local service when done with `docker compose down`; it preserves the local
-metadata and data. This prototype does not provision AWS or connect to
-Redshift.
+metadata and data. The default path does not create AWS resources or connect
+to Redshift.
+
+## Optional Redshift warehouse run
+
+The local DuckDB target remains the default. The `cdebite_local_dbt` DAG also
+supports an explicit Redshift run after the local build: it publishes only the
+12 staged Parquet tables and manifests to
+`warehouse/staging/current/`, bootstraps the restricted Redshift dbt role using
+the Data API, and starts one Fargate task to load the Parquet and run
+`dbt build`. The Fargate task uses temporary IAM database credentials; no
+database password is stored in the repository or task definition.
+
+The cloud path is opt-in and requires the `platform/warehouse` Terraform
+changes to be reviewed and applied, followed by publishing the runner image to
+ECR. Do not apply a Terraform plan without reviewing the resources and costs.
+Build and push the runner image after the ECR repository exists:
+
+```bash
+ECR_REPOSITORY="$(AWS_PROFILE=cdebite terraform -chdir=terraform/platform/warehouse output -raw ecr_repository_url)"
+aws ecr get-login-password --region eu-central-1 --profile cdebite \
+  | docker login --username AWS --password-stdin "$ECR_REPOSITORY"
+docker build -f Dockerfile.redshift-runner -t "$ECR_REPOSITORY:latest" .
+docker push "$ECR_REPOSITORY:latest"
+```
+
+Copy the warehouse outputs into `.env`: namespace and workgroup name,
+database name, `redshift_copy_role_arn`, `ecs_cluster_name`,
+`ecs_task_definition_arn`, `dbt_runner_security_group_id`, and subnet IDs
+(comma-separated). Set `CDEBITE_WAREHOUSE_AWS_PROFILE` to a profile authorized
+for the Redshift Data API/admin secret and ECS `RunTask`; leave
+`CDEBITE_RAW_AWS_PROFILE` on the restricted S3 publishing role. Recreate the
+Airflow container after changing `.env`:
+
+```bash
+docker compose up -d --force-recreate airflow
+```
+
+Trigger `cdebite_local_dbt` with `run_redshift` set to `true`. If the parameter
+is false or omitted, the normal local-only workflow runs. The Redshift
+Serverless monthly compute limit remains in force, and no Fargate task runs
+unless explicitly requested. ECR storage, CloudWatch logs, S3 storage, and
+other non-compute charges still apply while their resources exist.

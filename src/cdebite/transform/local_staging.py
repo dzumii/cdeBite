@@ -12,6 +12,8 @@ from typing import Any
 
 import duckdb
 
+from cdebite.transform.staging_contract import ALL_STAGE_TABLES
+
 
 DEFAULT_RAW_ROOT = Path.home() / ".local" / "share" / "cdebite" / "raw"
 DEFAULT_OUTPUT_DIR = Path.home() / ".local" / "share" / "cdebite" / "staged"
@@ -30,22 +32,6 @@ SHEET_TABLES = (
     "support_refunds",
 )
 S3_TABLES = ("app_events", "driver_gps_pings")
-ALL_STAGE_TABLES = (
-    "stg_couriers",
-    "stg_order_items",
-    "stg_orders",
-    "stg_payments",
-    "stg_restaurants",
-    "stg_users",
-    "stg_app_events",
-    "stg_driver_gps_pings",
-    "stg_courier_shifts",
-    "stg_marketing_campaigns",
-    "stg_restaurant_contracts",
-    "stg_support_refunds",
-)
-
-
 TRANSFORM_QUERIES = {
     "stg_couriers": """
         SELECT

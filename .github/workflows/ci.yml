@@ -34,9 +34,28 @@ jobs:
           terraform -chdir=terraform/platform/storage init \
             -backend=false -input=false -lockfile=readonly
           terraform -chdir=terraform/platform/storage validate
+          terraform -chdir=terraform/platform/warehouse init \
+            -backend=false -input=false -lockfile=readonly
+          terraform -chdir=terraform/platform/warehouse validate
 
       - name: Build local Airflow image
         run: docker build --tag cdebite-ci .
+
+      - name: Build Redshift Fargate runner image
+        run: docker build --file Dockerfile.redshift-runner --tag cdebite-redshift-runner-ci .
+
+      - name: Parse dbt project for Redshift
+        run: |
+          docker run --rm \
+            --entrypoint dbt \
+            cdebite-redshift-runner-ci \
+            parse \
+            --project-dir /app/dbt \
+            --profiles-dir /app/dbt \
+            --target redshift \
+            --target-path /tmp/cdebite-redshift-dbt-target \
+            --log-path /tmp/cdebite-redshift-dbt-logs \
+            --no-partial-parse
 
       - name: Run lint, unit tests, and dbt parse
         run: |

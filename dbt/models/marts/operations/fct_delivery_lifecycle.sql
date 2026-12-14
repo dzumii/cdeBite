@@ -4,24 +4,30 @@ with gps_by_order as (
         count(gps.ping_id_normalized) as gps_ping_rows_same_order_courier,
         count(distinct gps.ping_id_normalized)
             as gps_distinct_ping_ids_same_order_courier,
-        count(gps.ping_id_normalized) filter (
-            where orders.picked_up_at is not null
-              and orders.delivered_at is not null
-              and gps.ping_timestamp >= orders.picked_up_at
-              and gps.ping_timestamp <= orders.delivered_at
+        count(
+            case
+                when orders.picked_up_at is not null
+                 and orders.delivered_at is not null
+                 and gps.ping_timestamp >= orders.picked_up_at
+                 and gps.ping_timestamp <= orders.delivered_at
+                then gps.ping_id_normalized
+            end
         ) as gps_ping_rows_during_pickup_to_delivery,
-        count(distinct gps.ping_id_normalized) filter (
-            where orders.picked_up_at is not null
-              and orders.delivered_at is not null
-              and gps.ping_timestamp >= orders.picked_up_at
-              and gps.ping_timestamp <= orders.delivered_at
-        ) as gps_distinct_ping_ids_during_pickup_to_delivery,
-        min(abs(date_diff(
-            'second',
-            orders.delivered_at,
-            gps.ping_timestamp
-        ))) filter (where orders.delivered_at is not null)
-            as nearest_gps_ping_to_delivery_seconds
+        count(distinct case
+            when orders.picked_up_at is not null
+             and orders.delivered_at is not null
+             and gps.ping_timestamp >= orders.picked_up_at
+             and gps.ping_timestamp <= orders.delivered_at
+            then gps.ping_id_normalized
+        end) as gps_distinct_ping_ids_during_pickup_to_delivery,
+        min(case
+            when orders.delivered_at is not null
+            then abs({{ cdebite_date_diff(
+                'second',
+                'orders.delivered_at',
+                'gps.ping_timestamp'
+            ) }})
+        end) as nearest_gps_ping_to_delivery_seconds
     from {{ ref('stg_orders') }} as orders
     left join {{ ref('stg_driver_gps_pings') }} as gps
       on orders.order_id_normalized = gps.order_id_normalized
@@ -41,13 +47,17 @@ select
     orders.picked_up_at,
     orders.delivered_at,
     orders.cancelled_at,
-    timezone('Europe/Lisbon', orders.placed_at)::date
+    {{ cdebite_local_date('orders.placed_at') }}
         as order_date_lisbon,
     case
         when orders.placed_at is not null
          and orders.preparing_at is not null
         then round(
-            date_diff('microsecond', orders.placed_at, orders.preparing_at)
+            {{ cdebite_date_diff(
+                'microsecond',
+                'orders.placed_at',
+                'orders.preparing_at'
+            ) }}
             / 60000000.0,
             2
         )
@@ -56,7 +66,11 @@ select
         when orders.preparing_at is not null
          and orders.picked_up_at is not null
         then round(
-            date_diff('microsecond', orders.preparing_at, orders.picked_up_at)
+            {{ cdebite_date_diff(
+                'microsecond',
+                'orders.preparing_at',
+                'orders.picked_up_at'
+            ) }}
             / 60000000.0,
             2
         )
@@ -65,7 +79,11 @@ select
         when orders.picked_up_at is not null
          and orders.delivered_at is not null
         then round(
-            date_diff('microsecond', orders.picked_up_at, orders.delivered_at)
+            {{ cdebite_date_diff(
+                'microsecond',
+                'orders.picked_up_at',
+                'orders.delivered_at'
+            ) }}
             / 60000000.0,
             2
         )
@@ -74,7 +92,11 @@ select
         when orders.placed_at is not null
          and orders.delivered_at is not null
         then round(
-            date_diff('microsecond', orders.placed_at, orders.delivered_at)
+            {{ cdebite_date_diff(
+                'microsecond',
+                'orders.placed_at',
+                'orders.delivered_at'
+            ) }}
             / 60000000.0,
             2
         )
@@ -83,7 +105,11 @@ select
         when orders.placed_at is not null
          and orders.cancelled_at is not null
         then round(
-            date_diff('microsecond', orders.placed_at, orders.cancelled_at)
+            {{ cdebite_date_diff(
+                'microsecond',
+                'orders.placed_at',
+                'orders.cancelled_at'
+            ) }}
             / 60000000.0,
             2
         )

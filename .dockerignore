@@ -5,6 +5,7 @@ __pycache__
 .ruff_cache
 *.py[cod]
 .env
+dbt/.user.yml
 terraform/**/.terraform
 terraform/**/*.tfstate
 terraform/**/*.tfplan

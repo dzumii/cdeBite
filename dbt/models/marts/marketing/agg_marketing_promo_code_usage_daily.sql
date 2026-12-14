@@ -30,7 +30,7 @@ order_placed as (
     where events.event_name_normalized = 'order_placed'
 )
 select
-    timezone('Europe/Lisbon', event_timestamp)::date
+    {{ cdebite_local_date('event_timestamp') }}
         as order_placed_date_lisbon,
     event_promo_code_normalized as promo_code_normalized,
     campaign_promo_id,
@@ -39,21 +39,21 @@ select
     count(distinct session_id_normalized) as order_session_count,
     count(distinct order_id_normalized) as linked_order_count,
     count(distinct user_id_normalized) as distinct_user_count,
-    count(*) filter (
-        where event_promo_code_normalized
-            is not distinct from order_promo_code_normalized
-    ) as event_code_matches_order_source_count,
-    count(*) filter (where checkout_event_count is not null)
+    {{ cdebite_count_if(cdebite_null_safe_equals(
+        'event_promo_code_normalized',
+        'order_promo_code_normalized'
+    )) }} as event_code_matches_order_source_count,
+    {{ cdebite_count_if('checkout_event_count is not null') }}
         as sessions_with_checkout_event,
-    count(*) filter (
-        where checkout_event_count is not null
-          and checkout_promo_code_normalized
-              is not distinct from order_promo_code_normalized
-    ) as checkout_code_matches_order_source_count,
-    count(*) filter (
-        where event_promo_code_normalized is not null
-          and campaign_promo_id is not null
-    ) as events_linked_to_campaign_code
+    {{ cdebite_count_if(
+        'checkout_event_count is not null and ' ~ cdebite_null_safe_equals(
+            'checkout_promo_code_normalized',
+            'order_promo_code_normalized'
+        )
+    ) }} as checkout_code_matches_order_source_count,
+    {{ cdebite_count_if(
+        'event_promo_code_normalized is not null and campaign_promo_id is not null'
+    ) }} as events_linked_to_campaign_code
 from order_placed
 group by
     order_placed_date_lisbon,
