@@ -149,9 +149,10 @@ The current cost-conscious prototype uses private local Parquet snapshots and
 DuckDB. Its dbt project translates the validated finance, operations, and
 marketing marts and includes grain and key tests. The manual Airflow DAG can
 either reuse local snapshots or refresh the PostgreSQL, S3, and four Sheets
-snapshots first. Refresh is disabled by default to avoid unintentional source
-access. Staging and dbt run only after the selected source path succeeds, and
-a staging quality error prevents dbt from running.
+snapshots first. It can also optionally publish completed snapshots to the
+project-owned S3 raw bucket. Both source refresh and S3 publishing are disabled
+by default. Staging and dbt run only after the selected source path succeeds,
+and a staging quality error prevents dbt from running.
 
 From the repository root, run the dbt models and tests with:
 
@@ -181,6 +182,9 @@ Retrieve the one-time administrator password with
 then open http://localhost:8080 and sign in as `admin`. Trigger
 `cdebite_local_dbt` manually. To refresh sources, set `refresh_sources` to
 `true` in the DAG run configuration; otherwise it uses the existing snapshots.
+To publish local snapshots, separately set `publish_raw_snapshots` to `true`.
+Publishing is idempotent: unchanged files are skipped using their SHA-256
+metadata. The default keeps the workflow local-only.
 
 For source refresh, copy `.env.example` to `.env` and set the spreadsheet IDs.
 Keep the Google service-account key at
@@ -190,6 +194,12 @@ read-only and should have only the required SSM, source S3, and database access.
 Never put credentials in `.env`, the repository, or the container image. The
 extractors are read-only against source systems and write versioned/private
 snapshots locally.
+For publishing, `CDEBITE_RAW_AWS_PROFILE` uses the separate
+`cdebite-raw-writer` assume-role profile and `CDEBITE_RAW_S3_BUCKET` selects the
+project bucket. The writer role can list, inspect, and write objects only under
+the `snapshots/` prefix; it has no delete permission. For hosted Airflow,
+replace the local SSO profile chain with a workload identity rather than
+mounting developer credentials.
 The raw snapshot directory is writable so extractors can create versioned local
 snapshots; private staging and DuckDB outputs are persisted under
 `~/.local/share/cdebite`. Source credentials and the AWS/Google config mounts

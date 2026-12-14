@@ -119,3 +119,61 @@ resource "aws_s3_bucket_policy" "require_tls" {
     ]
   })
 }
+
+resource "aws_iam_role" "raw_snapshot_writer" {
+  name                 = "${var.project_name}-raw-snapshot-writer"
+  description          = "Allows local pipeline runs to publish raw snapshots to the project bucket."
+  max_session_duration = 3600
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+        Action = "sts:AssumeRole"
+        Condition = {
+          ArnEquals = {
+            "aws:PrincipalArn" = var.raw_writer_trusted_principal_arn
+          }
+        }
+      }
+    ]
+  })
+  tags = merge(local.common_tags, {
+    Purpose = "Publish local raw snapshots"
+  })
+}
+
+resource "aws_iam_role_policy" "raw_snapshot_writer" {
+  name = "${var.project_name}-raw-snapshot-publish"
+  role = aws_iam_role.raw_snapshot_writer.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "ListSnapshotPrefix"
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket", "s3:ListBucketMultipartUploads"]
+        Resource = aws_s3_bucket.raw.arn
+        Condition = {
+          StringLike = {
+            "s3:prefix" = ["snapshots", "snapshots/*"]
+          }
+        }
+      },
+      {
+        Sid    = "ReadAndPublishSnapshots"
+        Effect = "Allow"
+        Action = [
+          "s3:AbortMultipartUpload",
+          "s3:GetObject",
+          "s3:ListMultipartUploadParts",
+          "s3:PutObject",
+        ]
+        Resource = "${aws_s3_bucket.raw.arn}/snapshots/*"
+      }
+    ]
+  })
+}

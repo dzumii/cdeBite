@@ -16,10 +16,12 @@ services:
       AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "False"
       AIRFLOW__WEBSERVER__WEB_SERVER_HOST: 0.0.0.0
       AWS_PROFILE: ${AWS_PROFILE:-cdebite-project}
+      CDEBITE_RAW_AWS_PROFILE: ${CDEBITE_RAW_AWS_PROFILE:-cdebite-raw-writer}
       AWS_REGION: eu-central-1
       AWS_DEFAULT_REGION: eu-central-1
       CDEBITE_PG_SSM_PARAMETER: ${CDEBITE_PG_SSM_PARAMETER:-/production/supabase/database/credentials}
       CDEBITE_S3_BUCKET: ${CDEBITE_S3_BUCKET:-cde-capstone-project}
+      CDEBITE_RAW_S3_BUCKET: ${CDEBITE_RAW_S3_BUCKET:-cdebite-raw-880425593325-eu-central-1}
       CDEBITE_RAW_ROOT: /opt/cdebite-data/raw
       CDEBITE_STAGING_DIR: /opt/cdebite-data/staged
       CDEBITE_DUCKDB_PATH: /opt/cdebite-data/dbt/local.duckdb

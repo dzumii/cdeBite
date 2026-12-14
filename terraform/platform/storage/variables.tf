@@ -26,3 +26,14 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "raw_writer_trusted_principal_arn" {
+  description = "IAM role ARN allowed to assume the raw snapshot writer role."
+  type        = string
+  default     = "arn:aws:iam::880425593325:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_CDEBite-Terraform-Admin_68d6ad180d46ea49"
+
+  validation {
+    condition     = can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.raw_writer_trusted_principal_arn))
+    error_message = "raw_writer_trusted_principal_arn must be an IAM role ARN."
+  }
+}

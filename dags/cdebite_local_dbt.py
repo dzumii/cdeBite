@@ -41,6 +41,12 @@ def choose_source_path(**context: Any) -> str | list[str]:
     return "reuse_existing_snapshots"
 
 
+def choose_publish_path(**context: Any) -> str:
+    if context["params"]["publish_raw_snapshots"]:
+        return "publish_project_raw_snapshots"
+    return "skip_project_raw_publish"
+
+
 def extract_postgres_snapshots() -> None:
     source_dir = str(PROJECT_ROOT / "src")
     if source_dir not in sys.path:
@@ -111,6 +117,39 @@ def extract_google_sheet_snapshots() -> None:
         )
 
 
+def publish_project_raw_snapshots() -> None:
+    source_dir = str(PROJECT_ROOT / "src")
+    if source_dir not in sys.path:
+        sys.path.insert(0, source_dir)
+
+    import boto3
+
+    from cdebite.ingestion.s3.publish_snapshots import publish_snapshots
+
+    profile_name = os.environ.get("CDEBITE_RAW_AWS_PROFILE")
+    if not profile_name:
+        raise ValueError("CDEBITE_RAW_AWS_PROFILE must be set to publish snapshots")
+    bucket = os.environ.get("CDEBITE_RAW_S3_BUCKET")
+    if not bucket:
+        raise ValueError("CDEBITE_RAW_S3_BUCKET must be set to publish snapshots")
+
+    session = boto3.Session(
+        profile_name=profile_name,
+        region_name=AWS_REGION,
+    )
+    result = publish_snapshots(
+        session.client("s3"),
+        bucket=bucket,
+        raw_root=RAW_ROOT,
+    )
+    print(
+        f"Published raw snapshots to s3://{result['bucket']}/{result['prefix']}/: "
+        f"files={result['file_count']} uploaded={result['uploaded_count']} "
+        f"unchanged={result['unchanged_count']} "
+        f"bytes={result['total_size_bytes']}"
+    )
+
+
 def build_local_staging() -> None:
     source_dir = str(PROJECT_ROOT / "src")
     if source_dir not in sys.path:
@@ -139,7 +178,8 @@ dbt_build_command = "umask 077 && " + shlex.join(
 with DAG(
     dag_id="cdebite_local_dbt",
     description=(
-        "Optionally refresh read-only source snapshots, then build local dbt models."
+        "Optionally refresh source snapshots, publish them to project S3, and build "
+        "local dbt models."
     ),
     start_date=datetime(2026, 1, 1, tzinfo=timezone.utc),
     schedule=None,
@@ -153,7 +193,15 @@ with DAG(
                 "Read configured PostgreSQL, S3, and Google Sheets sources before "
                 "staging. False reuses the existing local snapshots."
             ),
-        )
+        ),
+        "publish_raw_snapshots": Param(
+            False,
+            type="boolean",
+            description=(
+                "Upload completed local snapshots to the project raw S3 bucket. "
+                "False keeps the pipeline local-only."
+            ),
+        ),
     },
     default_args={
         "retries": 2,
@@ -191,6 +239,23 @@ with DAG(
         trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
     )
 
+    select_publish_path = BranchPythonOperator(
+        task_id="choose_project_raw_publish",
+        python_callable=choose_publish_path,
+    )
+
+    publish_raw = PythonOperator(
+        task_id="publish_project_raw_snapshots",
+        python_callable=publish_project_raw_snapshots,
+        do_xcom_push=False,
+    )
+
+    skip_publish = EmptyOperator(task_id="skip_project_raw_publish")
+    publish_ready = EmptyOperator(
+        task_id="project_raw_snapshots_ready",
+        trigger_rule=TriggerRule.NONE_FAILED_MIN_ONE_SUCCESS,
+    )
+
     stage_snapshots = PythonOperator(
         task_id="build_local_staging",
         python_callable=build_local_staging,
@@ -215,4 +280,5 @@ with DAG(
         reuse_existing,
     ]
     [postgres_extract, s3_copy, sheets_extract, reuse_existing] >> sources_ready
-    sources_ready >> stage_snapshots >> dbt_build
+    sources_ready >> select_publish_path >> [publish_raw, skip_publish]
+    [publish_raw, skip_publish] >> publish_ready >> stage_snapshots >> dbt_build
