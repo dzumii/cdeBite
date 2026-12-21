@@ -1,6 +1,5 @@
 .venv/
 .env
-IMPLEMENTATION_GUIDE.md
 __pycache__/
 *.py[cod]
 dbt/.user.yml
