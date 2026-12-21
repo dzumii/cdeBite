@@ -116,9 +116,9 @@ the local AWS profile permissions are ready.
 ### GitHub Actions ECR publishing
 
 The warehouse module also creates a GitHub OIDC provider and a publisher role
-whose trust is restricted to `dzumii/cdeBite` pushes to `main`. Its permissions
-are limited to uploading images to the runner ECR repository. After applying
-the module, set these GitHub repository variables:
+whose trust is restricted to this repository's immutable GitHub subject and
+pushes to `main`. Its permissions are limited to uploading images to the runner
+ECR repository. After applying the module, set these GitHub repository variables:
 
 - `AWS_ECR_PUBLISH_ROLE_ARN`: `github_actions_ecr_publish_role_arn` output.
 - `ECR_REPOSITORY`: `ecr_repository_url` output.

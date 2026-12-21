@@ -258,7 +258,7 @@ resource "aws_iam_role" "github_actions_ecr_publish" {
       Condition = {
         StringEquals = {
           "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-          "token.actions.githubusercontent.com:sub" = "repo:dzumii/cdeBite:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub" = "repo:dzumii@80643501/cdeBite@1493287940:ref:refs/heads/main"
         }
       }
     }]
@@ -282,6 +282,7 @@ resource "aws_iam_role_policy" "github_actions_ecr_publish" {
         Sid    = "PublishRunnerImage"
         Effect = "Allow"
         Action = [
+          "ecr:BatchGetImage",
           "ecr:BatchCheckLayerAvailability",
           "ecr:CompleteLayerUpload",
           "ecr:InitiateLayerUpload",
