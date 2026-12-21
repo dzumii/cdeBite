@@ -55,6 +55,7 @@ services:
       - ./src:/opt/airflow/src:ro
       - ./dbt:/opt/airflow/dbt
       - "${HOME}/.aws:/home/airflow/.aws:ro"
+      - "${HOME}/.aws/sso/cache:/home/airflow/.aws/sso/cache"
       - "${HOME}/.config/cdebite:/run/secrets/google:ro"
       - "${HOME}/.local/share/cdebite/raw:/opt/cdebite-data/raw"
       - "${HOME}/.local/share/cdebite/staged:/opt/cdebite-data/staged"

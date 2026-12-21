@@ -48,6 +48,11 @@ output "ecr_repository_url" {
   value       = aws_ecr_repository.dbt_runner.repository_url
 }
 
+output "github_actions_ecr_publish_role_arn" {
+  description = "OIDC role trusted by the main branch of dzumii/cdeBite to publish the dbt runner image."
+  value       = aws_iam_role.github_actions_ecr_publish.arn
+}
+
 output "dbt_runner_task_role_name" {
   description = "IAM role name mapped to the Redshift IAM database user."
   value       = aws_iam_role.dbt_runner_task.name

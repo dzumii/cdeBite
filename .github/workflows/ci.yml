@@ -81,3 +81,40 @@ jobs:
                 --log-path /tmp/cdebite-dbt-logs \
                 --no-partial-parse
             '
+
+  publish-runner:
+    name: Publish Redshift runner to ECR
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ECR_PUBLISH_ROLE_ARN }}
+          aws-region: eu-central-1
+
+      - name: Log in to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and publish Redshift runner
+        env:
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+        run: |
+          if [[ -z "$ECR_REPOSITORY" ]]; then
+            echo "ECR_REPOSITORY GitHub variable is required" >&2
+            exit 1
+          fi
+          docker build \
+            --file Dockerfile.redshift-runner \
+            --tag "$ECR_REPOSITORY:$GITHUB_SHA" \
+            --tag "$ECR_REPOSITORY:latest" \
+            .
+          docker push "$ECR_REPOSITORY:$GITHUB_SHA"
+          docker push "$ECR_REPOSITORY:latest"

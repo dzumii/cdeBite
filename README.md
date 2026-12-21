@@ -27,7 +27,7 @@ Because these systems evolved independently without unified data modeling or gov
 You have been brought in as a `Data Engineer` to design and implement a `Unified Data Platform ` that solves these problems. To solve this problem, you need to build their data platform that combines various technologies.
 
 ### Data Sources
-The following eleven entities span CDEBite’s `transactional database`, partitioned event/telemetry Parquet files in `S3`, and four operational `Google Sheets`. Engineers should expect real-world grime: varying timestamps and date formats, nullable fields, duplicate retries, casing/whitespace noise, and late-arriving partitions.
+The following twelve datasets span CDEBite’s `transactional database`, partitioned event/telemetry Parquet files in `S3`, and four operational `Google Sheets`. Engineers should expect real-world grime: varying timestamps and date formats, nullable fields, duplicate retries, casing/whitespace noise, and late-arriving partitions.
 
 They are as follows:
 
@@ -154,6 +154,19 @@ project-owned S3 raw bucket. Both source refresh and S3 publishing are disabled
 by default. Staging and dbt run only after the selected source path succeeds,
 and a staging quality error prevents dbt from running.
 
+### Latest source-refresh verification
+
+On 2026-12-21, a manual Airflow run refreshed PostgreSQL, source S3, and all four
+Google Sheets snapshots with `refresh_sources=true`,
+`publish_raw_snapshots=false`, and `run_redshift=false`. All extractors, local
+staging quality checks, and the local dbt build/tests succeeded. The supplied
+snapshots were unchanged: PostgreSQL contained 2,000 users, 120 restaurants,
+150 couriers, 15,500 orders, 38,754 order items, and 17,327 payment attempts;
+S3 contained 31 app-events and 31 GPS-pings objects; Sheets contained 3,472
+courier shifts, 5 campaigns, 240 restaurant contracts, and 662 support refunds.
+No source objects needed downloading. These are observed counts for that run,
+not guarantees about future source contents.
+
 From the repository root, run the dbt models and tests with:
 
 ```bash
@@ -165,7 +178,11 @@ Run the Python unit tests with `.venv/bin/pytest -q tests/unit`.
 GitHub Actions runs Terraform formatting and validation, linting, unit tests,
 a dbt parse, and a Docker image build for pushes and pull requests. Terraform
 validation skips backend initialization, so the workflow does not need AWS
-credentials. The workflow does not publish the image or deploy infrastructure;
+credentials. On pushes to `main`, after validation succeeds, GitHub Actions
+uses OIDC to publish the Redshift runner to ECR with both the commit SHA and
+`latest` tags. Pull requests only build and validate; the workflow does not
+deploy infrastructure. Configure the repository variables
+`AWS_ECR_PUBLISH_ROLE_ARN` and `ECR_REPOSITORY` from the Terraform outputs.
 dbt parsing does not need private snapshots.
 
 The corresponding DAG is `dags/cdebite_local_dbt.py`. You can run Airflow
@@ -189,8 +206,10 @@ metadata. The default keeps the workflow local-only.
 For source refresh, copy `.env.example` to `.env` and set the spreadsheet IDs.
 Keep the Google service-account key at
 `~/.config/cdebite/sheets-reader.json` with mode `600`; the compose service
-mounts that directory read-only. The AWS profile in `~/.aws` is also mounted
-read-only and should have only the required SSM, source S3, and database access.
+mounts that directory read-only. The AWS profile/config in `~/.aws` is mounted
+read-only, while only `~/.aws/sso/cache` is writable so AWS SSO tokens can be
+refreshed. The profile should have only the required SSM, source S3, and
+database access.
 Never put credentials in `.env`, the repository, or the container image. The
 extractors are read-only against source systems and write versioned/private
 snapshots locally.
@@ -250,3 +269,6 @@ is false or omitted, the normal local-only workflow runs. The Redshift
 Serverless monthly compute limit remains in force, and no Fargate task runs
 unless explicitly requested. ECR storage, CloudWatch logs, S3 storage, and
 other non-compute charges still apply while their resources exist.
+The bootstrap grants the restricted `cdebite_dbt` role to the runner's IAM
+database user; do not configure dbt's `role` field, because the adapter attempts
+an unsupported Redshift `SET ROLE` statement when that field is set.

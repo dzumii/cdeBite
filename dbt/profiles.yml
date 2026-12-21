@@ -14,6 +14,5 @@ cdebite_local:
       schema: "{{ env_var('CDEBITE_REDSHIFT_TARGET_SCHEMA', 'analytics') }}"
       region: "{{ env_var('CDEBITE_REDSHIFT_REGION', 'eu-central-1') }}"
       is_serverless: true
-      role: "{{ env_var('CDEBITE_REDSHIFT_DB_ROLE', 'cdebite_dbt') }}"
       threads: 4
       sslmode: verify-full
