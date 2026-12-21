@@ -1,274 +1,202 @@
-# BUSINESS SCENARIO
+# CDEBite Data Platform
 
-`Client`: CDEBite
+A cost-conscious, multi-source analytics platform for CDEBite, an on-demand food delivery business. It joins transactional, event, telemetry, and operational data to support finance, delivery operations, and marketing analysis.
 
-`Headquarters`: Lisbon, Portugal
+**Status:** working local-first prototype with a verified, opt-in Redshift Serverless path. The current submission includes source ingestion, local snapshots, DuckDB/dbt marts, a manual Airflow DAG, Terraform-managed AWS resources, and GitHub Actions validation plus ECR image publishing.
 
-`Engineering Role`: Consulting Data Engineer
+**Project brief:** [project_brief.md](project_brief.md)
+**Implementation reference:** [IMPLEMENTATION_GUIDE.md](IMPLEMENTATION_GUIDE.md)
+**Step-by-step walkthrough and defense notes:** [docs/PROJECT_WALKTHROUGH.md](docs/PROJECT_WALKTHROUGH.md)
+**Management presentation:** [docs/CDEBite_Management_Briefing.pptx](docs/CDEBite_Management_Briefing.pptx)
 
-`Objective`: Unified Multi-Source Ingestion & Dimensional Analytics Modeling in the On-Demand Food Delivery Domain
+## Business Problem
 
+CDEBite's business data is spread across a transactional PostgreSQL database, partitioned S3 Parquet streams, and four operational Google Sheets. This makes it difficult to reconcile order contribution, explain late deliveries, assess promotion performance, and trust numbers when payment retries, late-arriving files, and changing contract terms are involved.
 
-Headquartered in Valencia, Spain, `CDEBite` is an on-demand `food delivery platform` that connects customers browsing menus on its mobile and web apps with local restaurants and couriers across Lisbon, Porto, Braga, and Coimbra in Portugal.
+The platform creates standardized, testable analytics without making cloud compute the default. Local DuckDB is the default development target; Redshift Serverless is available as an explicit end-to-end path.
 
-As order volume has scaled rapidly, operational data has become fragmented across disconnected tools: transactional records in `Supabase PostgreSQL`, high-frequency clickstream and courier telemetry in `AWS S3 Parquet` partitions, and commercial/operational trackers maintained manually across `four Google Sheets`.
+## Source Inventory
 
-Because these systems evolved independently without unified data modeling or governance, leadership faces `critical blind spots`:
+The project brief lists twelve datasets:
 
-- `Unclear Order Profitability`: Finance and operations cannot accurately calculate net contribution margin per order when payment retries, promotional discounts, changing restaurant commission rates, courier shift and bonus rates, and support refunds live across separate systems and manual sheets.
-  
-- `Unexplained Delivery Delays`: When deliveries run late, or orders are cancelled, teams cannot determine whether delays stem from restaurant preparation times, courier transit times, shift coverage gaps, or peak-hour congestion across cities and cuisines.
-  
-- `Unverified Marketing & Funnel Performance`: Marketing lacks visibility into which promotional codes drive repeat orders versus one-time discount usage, as well as where users drop off across the app-to-checkout funnel.
-  
-- `Data Reliability & Reconciliation Friction`: Manual spreadsheet formatting inconsistencies, duplicate GPS/payment retries, late-arriving event partitions, and changing partner contract terms create reporting discrepancies and slow down cross-functional decisions.
+| Source | Datasets |
+| --- | --- |
+| Supabase PostgreSQL | Users, Restaurants, Orders, Order Items, Payments, Couriers |
+| Source S3 Parquet | App Events, Driver GPS Pings |
+| Google Sheets | Courier Shifts, Marketing Campaigns, Restaurant Contracts, Support Refunds |
 
+## Architecture
 
-You have been brought in as a `Data Engineer` to design and implement a `Unified Data Platform ` that solves these problems. To solve this problem, you need to build their data platform that combines various technologies.
+```mermaid
+flowchart LR
+    PG[Supabase PostgreSQL]
+    S3SRC[Source S3 Parquet]
+    GS[Four Google Sheets]
+    PY[Python source extractors]
+    RAW[Private local Parquet snapshots]
+    AF[Manual Airflow DAG]
+    STG[Validated staging Parquet]
+    DUCK[DuckDB + dbt local target]
+    MARTS[Finance, Operations, Marketing marts]
+    S3RAW[Project-owned S3 raw/staging prefixes]
+    RS[Private Redshift Serverless]
+    ECS[On-demand Fargate dbt runner]
+    CI[GitHub Actions CI]
+    ECR[ECR runner image]
 
-### Data Sources
-The following twelve datasets span CDEBite’s `transactional database`, partitioned event/telemetry Parquet files in `S3`, and four operational `Google Sheets`. Engineers should expect real-world grime: varying timestamps and date formats, nullable fields, duplicate retries, casing/whitespace noise, and late-arriving partitions.
+    PG --> PY
+    S3SRC --> PY
+    GS --> PY
+    PY --> RAW
+    RAW --> AF
+    AF --> STG
+    STG --> DUCK
+    DUCK --> MARTS
+    AF -. optional publish .-> S3RAW
+    S3RAW -. run_redshift=true .-> RS
+    RS --> ECS
+    ECS --> MARTS
+    CI --> ECR
+```
 
-They are as follows:
+The Airflow DAG defaults to reusing snapshots and building locally. Source refresh, project S3 publication, and the Redshift/Fargate branch are separate opt-in parameters. A staging quality error stops downstream dbt work. The cloud path publishes only staged Parquet and manifests for loading; detailed telemetry remains in S3 unless an analytical need justifies more warehouse detail.
 
-### 1. Supabase (PostgreSQL Transactional Tables)
+## Data Products
 
-- `Description:` Food Delivery Platform transactional database, including tables such as  Users, Order_items etc.
-- `Format:` Database Table
-- `Data Location:` In a Transactional Postgres Database
-  - Database `credentials` located here: [SSM Parameter Store](
-  https://eu-central-1.console.aws.amazon.com/systems-manager/parameters/%252Fproduction%252Fsupabase%252Fdatabase%252Fcredentials/description?region=eu-central-1&tab=Table) in AWS
+| Area | Model(s) | Grain and use |
+| --- | --- | --- |
+| Finance | `fct_order_contribution` | One row per order; contribution components and reconciliation flags. |
+| Finance | `fct_payment_attempts` | One row per payment attempt; preserves retries rather than collapsing them into orders. |
+| Operations | `fct_delivery_lifecycle` | One row per order with lifecycle durations and matched courier GPS coverage. |
+| Operations | `agg_delivery_performance_daily` | Order date, restaurant city, and cuisine; counts plus median/p90 duration metrics. |
+| Marketing | `agg_marketing_promo_code_usage_daily` | Order date and promo/campaign identifiers; source linkage and event coverage. |
+| Marketing | `agg_marketing_session_stage_coverage_daily` | Order-placed date; coverage and ordering of observed app stages. |
 
-- **Tables**
-   - `Users` - user_id (PK), full_name, email, phone_number, city, signup_at, account_status, updated_at
-   - `Restaurants` - restaurant_id (PK), restaurant_name, cuisine_type, city, street_address, latitude, longitude, avg_prep_time_mins, is_active, created_at, updated_at
-   - `Orders` - order_id (PK), user_id, restaurant_id, courier_id, promo_code, order_status, subtotal_amount, delivery_fee, discount_amount, total_amount, placed_at, preparing_at, picked_up_at, delivered_at, cancelled_at, updated_at
-   - `Order_Items` - order_item_id (PK), order_id, item_name, item_category, quantity, unit_price, line_total, created_at
-   - `Payments` - payment_id (PK), order_id, payment_method, payment_status, amount, currency, provider_txn_ref, attempt_number, created_at, updated_at
-   - `Couriers` - courier_id (PK), full_name, phone_number, city, vehicle_type, created_at
+Financial amounts named `*_assumed` are provisional modeling assumptions, not approved accounting definitions. Contribution before courier bonus is calculated from modeled commission revenue less observed discount and approved refunds. It excludes allocated courier base pay and payment-processing fees.
 
-  
-### 2. AWS S3 (Partitioned Parquet Event & Telemetry Streams)
+## Verified Results
 
-- `Description:` Food Delivery Platform Telemetry data tracking delivery driver information, and platform events.
-- `Format:` Parquet
-- `Data Location:` In an S3 Data Lake on [AWS HERE](https://eu-central-1.console.aws.amazon.com/s3/buckets/cde-capstone-project?region=eu-central-1)
-- **Entities**
-   - `App_Events` - event_id (PK), session_id, user_id, order_id, restaurant_id, event_name, event_timestamp, ingested_at, promo_code, device_platform, app_version, city, event_properties (nested JSON/struct), year, month, day
-   - `Driver_gps_pings` - ping_id (PK), courier_id, order_id, ping_timestamp, received_at, latitude, longitude, speed_kmh, heading_deg, accuracy_m, courier_status, battery_pct, year, month, day
+The following are observations from the supplied snapshot and runs on **2026-12-21**, not guarantees about future source contents:
 
+- Source refresh completed for all sources. PostgreSQL snapshots: 2,000 users, 120 restaurants, 150 couriers, 15,500 orders, 38,754 order items, and 17,327 payment attempts. All were unchanged from the prior local snapshots.
+- S3 refresh found 31 app-events and 31 GPS-pings objects; no downloads were needed because the local copies matched.
+- Sheets contained 3,472 courier shifts, 5 campaigns, 240 restaurant contracts, and 662 support refunds; all snapshots were unchanged.
+- Local staging quality checks and local dbt build/tests passed after source refresh.
+- The Redshift/Fargate dbt build completed with **33 passed, 0 warnings, 0 errors, 0 skips**.
+- Aggregate checks matched between DuckDB and Redshift: 15,500 order facts, 17,327 payment attempts, and 15,500 delivery rows with distinct keys matching row counts.
+- Matched finance aggregates: 12,402 delivered orders, EUR 184,760.03 assumed commission, and EUR 150,304.40 contribution before courier bonus over 12,402 calculable orders. Payment attempts: 14,402 successful and 2,925 failed.
+- Daily mart grain checks found 0 duplicate groups across 868 delivery, 186 promotion, and 31 session-stage rows.
+- GitHub Actions passed on `main`; the Redshift runner was published to ECR with commit and `latest` tags using OIDC.
 
-### 3. Google Sheets (4 Operational & Commercial Trackers)
+The parity check compares aggregate counts, distinct keys, totals, and duplicate-grain results; it is not a full row-by-row checksum.
 
-- `Description:` Marketing and Operations google sheets for tracking customer interaction and business performance.
-- `Format:` Google Spreadsheet
-- `Data Location:` In Spreadsheets [HERE](https://drive.google.com/drive/folders/1-VuHw3Rl40UIm98bS988SdUOSpELzisW?usp=sharing)
-- `Frequency:` These are Static Datasets
+## Reproduce Locally
 
+### Prerequisites
 
-### Note: 
-- To retrieve all Data stored on AWS, use your existing credentials to login and ensure you are in the Frankfurt Region.
-  - However, the expectation is that your pipeline must be designed to extract the objects from s3.
-  - Full Permissions on s3 and SSM have been given to your user along with permissions to create Access and Secret Key.
+- Linux, macOS, or WSL with Python 3.12 and Docker Compose.
+- For tests and dbt, an activated `.venv` with the project dependencies installed.
+- For source refresh only: access to the source AWS account and SSM parameter, Google Sheets reader credential and spreadsheet IDs, and PostgreSQL connectivity.
+- For cloud publishing or Redshift: the appropriate AWS account profiles and already-provisioned resources. Never put access keys or private key content in the repository or `.env`.
 
-#### DO NOT EXPOSE/PUSH THE KEYS ON GITHUB !!!!!!!!!!!.
-
-The Google Sheets Operational & Commercial Tracker Datasets provided above `MUST` be moved to your own `PRIVATE` google sheet account, this will allow you to set up all necessary `CREDENTIALS` like `SERVICE ACCOUNT` to be able to communicate with Google API to be able to programatically extract the data from the spread sheet.
-
-
-### PROJECT OBJECTIVES
-Implement a `Production-Grade` solution that covers the following:
-- Data Ingestion (Raw Layer)
-  - Develop an extraction layer that reads data from each source.
-  - Store raw, unprocessed data in Cloud Object Storage (e.g., S3, GCS, Azure Blob) in Parquet format.
-  - Include metadata tracking like the load time.
-  - `Pay Attention` to the messy state of the data like
-    - Column naming
-    - User Emails
-    - Many more
-   
-### Data Storage and Modeling:
-Design a suitable `Data Warehouse` of choice like Snowflake, Redshift, BigQuery e.t.c to house these data in a unified and central storage to serve downstream use cases.
-Since the output of your work will be consumed by downstream users for Analytics, ML, etc. You `MUST` ensure the data is properly transformed and modeled using dbt for easier consumption and querying.
-
-### Data Cleaning and Enrichment
-- Perform data cleaning and standardization on the raw data where necessary.
-- Enrich the datasets by performing joins, aggregation, categorization etc. based on your understanding of the datasets and as you deemed necessary.
-- Make sure the data is of high quality and can be trusted.
-
-### Orchestration:
-- `Apache Airflow` must be used for orchestrating the entire workflow, which includes:
-  - Extracting the data from the different data sources and writing to a data lake.
-  - Transforming the data to ensure high quality and trust.
-  - Modelling the data for easier consumption and high performant querying.
-  - Testing and validating the accuracy of the data.
-- You must also follow best practices like:
-  - Idempotency
-  - Incremental processing
-  - Implementing retries.
-  - Failure notification/alert.
-  - Etc.
-
-### Containerization:
-For reproducibility across environments,
-- You need to package all your code as a Docker image and push the image to a cloud-based container registry (e.g Docker Hub).
-- This includes all of your Python code and DAG.
-
-### CI/CD Pipeline:
-`Continuous Integration` and `Continuous Deployment` (CI/CD) should be integrated to your Github Repository. It should include:
-- `CI` that carries out checks on code linting to ensure code written follows best practices.
-- `CD` to carry out the Build and Push of your python code to a Cloud based Container Registry.
-
-### Infrastructure as Code (Terraform):
-- All `Cloud Infrastructures` like IAM, Object storage, DB/DW Networking resource provisioning `MUST` be `Terraformed`.
-- `Terraform State` File backend managed in the cloud using Object Storage.
-
-### BONUS (NOT MANDATORY)
-Derive any insights from the Data Set, and any recommendations on what `CDEBite` can do as a result of the data available.
-
-
-### SUBMISSION REQUIREMENTS
-- A `GitHub Repository` containing a well documented `README` of the entire project. It should contain important information like the:
-  - Project overview/background.
-  - Project structure.
-  - Architecture diagram.
-  - Choice of tools and technology.
-  - How to set up the project.
-  - e.t.c.
-
-A `Power Point` or something similar for presentation of the entire project to the management.
-Project submission will close on the `23rd of December, 2026`.
-
-Github link should be submitted via the link [HERE]().
-
-###  PLEASE REACH OUT ON SLACK IF CLARIFICATION NEEDED.
-
-## Local development status
-
-The current cost-conscious prototype uses private local Parquet snapshots and
-DuckDB. Its dbt project translates the validated finance, operations, and
-marketing marts and includes grain and key tests. The manual Airflow DAG can
-either reuse local snapshots or refresh the PostgreSQL, S3, and four Sheets
-snapshots first. It can also optionally publish completed snapshots to the
-project-owned S3 raw bucket. Both source refresh and S3 publishing are disabled
-by default. Staging and dbt run only after the selected source path succeeds,
-and a staging quality error prevents dbt from running.
-
-### Latest source-refresh verification
-
-On 2026-12-21, a manual Airflow run refreshed PostgreSQL, source S3, and all four
-Google Sheets snapshots with `refresh_sources=true`,
-`publish_raw_snapshots=false`, and `run_redshift=false`. All extractors, local
-staging quality checks, and the local dbt build/tests succeeded. The supplied
-snapshots were unchanged: PostgreSQL contained 2,000 users, 120 restaurants,
-150 couriers, 15,500 orders, 38,754 order items, and 17,327 payment attempts;
-S3 contained 31 app-events and 31 GPS-pings objects; Sheets contained 3,472
-courier shifts, 5 campaigns, 240 restaurant contracts, and 662 support refunds.
-No source objects needed downloading. These are observed counts for that run,
-not guarantees about future source contents.
-
-From the repository root, run the dbt models and tests with:
+### Install and test
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+PYTHONPATH=src .venv/bin/pytest -q tests/unit
 PYTHONPATH=src .venv/bin/dbt build --project-dir dbt --profiles-dir dbt
 ```
 
-Run the Python unit tests with `.venv/bin/pytest -q tests/unit`.
-
-GitHub Actions runs Terraform formatting and validation, linting, unit tests,
-a dbt parse, and a Docker image build for pushes and pull requests. Terraform
-validation skips backend initialization, so the workflow does not need AWS
-credentials. On pushes to `main`, after validation succeeds, GitHub Actions
-uses OIDC to publish the Redshift runner to ECR with both the commit SHA and
-`latest` tags. Pull requests only build and validate; the workflow does not
-deploy infrastructure. Configure the repository variables
-`AWS_ECR_PUBLISH_ROLE_ARN` and `ECR_REPOSITORY` from the Terraform outputs.
-dbt parsing does not need private snapshots.
-
-The corresponding DAG is `dags/cdebite_local_dbt.py`. You can run Airflow
-locally with Docker Compose (no cloud resources are created):
+Run the standalone local transformation pipeline against the private local snapshots:
 
 ```bash
+PYTHONPATH=src .venv/bin/python -m cdebite.transform.local_pipeline
+```
+
+It rebuilds staging first and stops before marts when staging quality errors occur. Generated reports and marts are written under `~/.local/share/cdebite` by default; raw input snapshots are not modified by the local pipeline.
+
+### Run Airflow locally
+
+Copy the non-secret template, then configure spreadsheet IDs and worksheet names. Keep the Google service-account file at `~/.config/cdebite/sheets-reader.json` with restrictive permissions. Ensure your AWS CLI profiles are configured in `~/.aws`.
+
+```bash
+cp .env.example .env
+chmod 600 .env
 AIRFLOW_UID="$(id -u)" docker compose up --build -d
-docker compose ps
-docker compose logs --tail=100 airflow
 ```
 
-Retrieve the one-time administrator password with
-`docker compose exec airflow cat /opt/airflow/standalone_admin_password.txt`,
-then open http://localhost:8080 and sign in as `admin`. Trigger
-`cdebite_local_dbt` manually. To refresh sources, set `refresh_sources` to
-`true` in the DAG run configuration; otherwise it uses the existing snapshots.
-To publish local snapshots, separately set `publish_raw_snapshots` to `true`.
-Publishing is idempotent: unchanged files are skipped using their SHA-256
-metadata. The default keeps the workflow local-only.
-
-For source refresh, copy `.env.example` to `.env` and set the spreadsheet IDs.
-Keep the Google service-account key at
-`~/.config/cdebite/sheets-reader.json` with mode `600`; the compose service
-mounts that directory read-only. The AWS profile/config in `~/.aws` is mounted
-read-only, while only `~/.aws/sso/cache` is writable so AWS SSO tokens can be
-refreshed. The profile should have only the required SSM, source S3, and
-database access.
-Never put credentials in `.env`, the repository, or the container image. The
-extractors are read-only against source systems and write versioned/private
-snapshots locally.
-For publishing, `CDEBITE_RAW_AWS_PROFILE` uses the separate
-`cdebite-raw-writer` assume-role profile and `CDEBITE_RAW_S3_BUCKET` selects the
-project bucket. The writer role can list, inspect, and write objects only under
-the `snapshots/` prefix; it has no delete permission. For hosted Airflow,
-replace the local SSO profile chain with a workload identity rather than
-mounting developer credentials.
-The raw snapshot directory is writable so extractors can create versioned local
-snapshots; private staging and DuckDB outputs are persisted under
-`~/.local/share/cdebite`. Source credentials and the AWS/Google config mounts
-remain read-only. Airflow and dbt run in separate Python environments in the
-image to avoid dependency conflicts.
-Airflow metadata is persisted under `~/.local/share/cdebite/airflow`. Stop the
-local service when done with `docker compose down`; it preserves the local
-metadata and data. The default path does not create AWS resources or connect
-to Redshift.
-
-## Optional Redshift warehouse run
-
-The local DuckDB target remains the default. The `cdebite_local_dbt` DAG also
-supports an explicit Redshift run after the local build: it publishes only the
-12 staged Parquet tables and manifests to
-`warehouse/staging/current/`, bootstraps the restricted Redshift dbt role using
-the Data API, and starts one Fargate task to load the Parquet and run
-`dbt build`. The Fargate task uses temporary IAM database credentials; no
-database password is stored in the repository or task definition.
-
-The cloud path is opt-in and requires the `platform/warehouse` Terraform
-changes to be reviewed and applied, followed by publishing the runner image to
-ECR. Do not apply a Terraform plan without reviewing the resources and costs.
-Build and push the runner image after the ECR repository exists:
+Open [http://localhost:8080](http://localhost:8080). Retrieve the one-time local password with:
 
 ```bash
-ECR_REPOSITORY="$(AWS_PROFILE=cdebite terraform -chdir=terraform/platform/warehouse output -raw ecr_repository_url)"
-aws ecr get-login-password --region eu-central-1 --profile cdebite \
-  | docker login --username AWS --password-stdin "$ECR_REPOSITORY"
-docker build -f Dockerfile.redshift-runner -t "$ECR_REPOSITORY:latest" .
-docker push "$ECR_REPOSITORY:latest"
+docker compose exec airflow cat /opt/airflow/standalone_admin_password.txt
 ```
 
-Copy the warehouse outputs into `.env`: namespace and workgroup name,
-database name, `redshift_copy_role_arn`, `ecs_cluster_name`,
-`ecs_task_definition_arn`, `dbt_runner_security_group_id`, and subnet IDs
-(comma-separated). Set `CDEBITE_WAREHOUSE_AWS_PROFILE` to a profile authorized
-for the Redshift Data API/admin secret and ECS `RunTask`; leave
-`CDEBITE_RAW_AWS_PROFILE` on the restricted S3 publishing role. Recreate the
-Airflow container after changing `.env`:
+Sign in as `admin` and trigger `cdebite_local_dbt` manually. The default configuration reuses existing local snapshots, does not publish to project S3, and does not run Redshift.
+
+To trigger a source refresh from the CLI:
 
 ```bash
-docker compose up -d --force-recreate airflow
+docker compose exec -T airflow airflow dags trigger cdebite_local_dbt \
+  --conf '{"refresh_sources":true,"publish_raw_snapshots":false,"run_redshift":false}'
 ```
 
-Trigger `cdebite_local_dbt` with `run_redshift` set to `true`. If the parameter
-is false or omitted, the normal local-only workflow runs. The Redshift
-Serverless monthly compute limit remains in force, and no Fargate task runs
-unless explicitly requested. ECR storage, CloudWatch logs, S3 storage, and
-other non-compute charges still apply while their resources exist.
-The bootstrap grants the restricted `cdebite_dbt` role to the runner's IAM
-database user; do not configure dbt's `role` field, because the adapter attempts
-an unsupported Redshift `SET ROLE` statement when that field is set.
+To run the optional Redshift path after the local build, set `run_redshift` to `true` in the DAG run configuration. It uploads staged tables/manifests to the project staging prefix, bootstraps the restricted Redshift dbt role through the Data API, and starts one Fargate task. This can incur AWS charges; the warehouse is configured with a 100 RPU-hour monthly compute limit that deactivates it when reached.
+
+Stop local Airflow without deleting its persisted data:
+
+```bash
+docker compose down
+```
+
+Do not add `-v` unless you intend to delete local Airflow volumes.
+
+## AWS Accounts and Credentials
+
+The project uses two AWS identities; do not interchange them:
+
+| Profile | Purpose |
+| --- | --- |
+| `cdebite-project` | Read-only access to the supplied source S3 bucket and approved source resources. |
+| `cdebite` | Project account: Terraform, project-owned storage, Redshift, ECR, and ECS/Fargate. |
+| `cdebite-raw-writer` | Restricted assume-role for publishing approved local snapshots to project S3. |
+
+The warehouse profile in `.env` should be `cdebite`; source reads use `cdebite-project`. GitHub Actions assumes the ECR publishing role through OIDC; no long-lived AWS keys are stored in GitHub. Hosted Airflow should use workload identity, not a developer SSO cache.
+
+## Repository Map
+
+```text
+.
+├── dags/cdebite_local_dbt.py          # Manual local/source/cloud DAG
+├── src/cdebite/ingestion/              # PostgreSQL, S3, and Sheets extractors
+├── src/cdebite/transform/              # Local staging and finance/ops/marketing builds
+├── src/cdebite/warehouse/              # Redshift staging and access bootstrap
+├── dbt/models/                         # Staging, intermediate, and mart SQL
+├── dbt/tests/                          # dbt grain/key tests
+├── tests/unit/                         # Connector, transform, DAG, and warehouse tests
+├── terraform/bootstrap/                # Remote state bucket
+├── terraform/platform/storage/         # Project-owned raw S3 and writer role
+├── terraform/platform/warehouse/       # Redshift Serverless, ECR, ECS, and IAM
+├── .github/workflows/ci.yml            # CI and main-branch ECR publishing
+├── project_brief.md                    # Organizer-provided project brief
+├── IMPLEMENTATION_GUIDE.md             # Operational implementation reference
+└── docs/                               # Management deck and learning walkthrough
+```
+
+## CI/CD and Infrastructure
+
+GitHub Actions runs Terraform formatting and validation, lint, unit tests, Docker builds, and dbt parsing on pull requests. After a successful validation job on a push to `main`, it assumes the GitHub OIDC publisher role and pushes the Redshift runner to ECR with the commit SHA and `latest` tags. This workflow publishes an image; it does not automatically apply Terraform or deploy Airflow.
+
+The warehouse uses a private Redshift Serverless workgroup in `eu-central-1`, 4 base/max RPUs, and a monthly 100 RPU-hour usage limit with deactivation at the cap. The ECR publisher role is restricted to the repository's immutable GitHub subject on `main` and the runner repository. Review AWS costs before running cloud workflows; S3, ECR, CloudWatch, Secrets Manager, Redshift storage, and Fargate may incur charges.
+
+## Known Limitations and Next Steps
+
+- Finance contribution is provisional; confirm contract timing, discount ownership, refunds, courier base pay, and payment-processing fee definitions with business owners.
+- The app-event sample contains ordered sessions but no non-converting sessions, so it cannot support overall conversion or unbiased funnel drop-off rates.
+- Promo-code linkage demonstrates source consistency, not campaign attribution or incremental lift.
+- The current Airflow DAG is manually triggered and local-first. Production scheduling, alerting, incremental source cursors, late-arrival backfills, and recovery procedures remain future work.
+- The observed dataset counts describe a supplied snapshot, not an always-current source.
+
+For implementation procedures and historical profiling notes, see [IMPLEMENTATION_GUIDE.md](IMPLEMENTATION_GUIDE.md). For the narrative and defense preparation, see [docs/PROJECT_WALKTHROUGH.md](docs/PROJECT_WALKTHROUGH.md).
