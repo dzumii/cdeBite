@@ -83,7 +83,7 @@ resource "aws_security_group" "dbt_runner" {
   lifecycle {
     ignore_changes = [egress]
   }
-  tags        = merge(local.common_tags, { Purpose = "On-demand dbt runner" })
+  tags = merge(local.common_tags, { Purpose = "On-demand dbt runner" })
 }
 
 resource "aws_security_group" "redshift" {
