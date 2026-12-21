@@ -43,6 +43,8 @@ def test_local_dbt_dag_builds_staging_before_dbt_and_has_bounded_retries():
     assert staging.retries == 2
     assert dbt.retries == 2
     assert dbt.do_xcom_push is False
+    assert dag.get_task("run_redshift_fargate_task").retries == 0
+    assert dag.get_task("bootstrap_redshift_access").retries == 0
     assert dag.get_task("publish_warehouse_staging").downstream_task_ids == {
         "bootstrap_redshift_access"
     }

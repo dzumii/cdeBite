@@ -138,6 +138,7 @@ def ensure_redshift_access(
         )
 
     statements = (
+        "REVOKE ASSUMEROLE ON ALL FROM PUBLIC FOR ALL",
         "CREATE SCHEMA IF NOT EXISTS raw_stage",
         "CREATE SCHEMA IF NOT EXISTS analytics",
         f"GRANT CREATE ON DATABASE {database} TO ROLE {role_identifier}",

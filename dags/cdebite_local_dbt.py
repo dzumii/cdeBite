@@ -423,6 +423,7 @@ with DAG(
     bootstrap_warehouse = PythonOperator(
         task_id="bootstrap_redshift_access",
         python_callable=bootstrap_redshift_access,
+        retries=0,
         do_xcom_push=False,
     )
 
@@ -430,6 +431,7 @@ with DAG(
         task_id="run_redshift_fargate_task",
         python_callable=run_redshift_fargate_task,
         execution_timeout=timedelta(minutes=45),
+        retries=0,
         do_xcom_push=False,
     )
 

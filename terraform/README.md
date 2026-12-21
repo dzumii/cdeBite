@@ -97,8 +97,8 @@ group. The runner task has S3 read access only to the staged prefix and
 Redshift credential access only for this workgroup/database. Its security
 group allows outbound HTTPS and Redshift connections; Redshift remains private.
 The Fargate task is started only when the DAG's `run_redshift` parameter is
-true. The local warehouse integration code and image definition have not yet
-been deployed or run against AWS.
+true. The local warehouse integration and runner image were successfully run
+against AWS on 2026-12-21.
 Initialize and inspect this module without applying it:
 
 ```bash
@@ -112,3 +112,17 @@ After the module is applied, use its outputs to populate the Redshift and ECS
 settings in `.env`, build `Dockerfile.redshift-runner`, and push the image to
 the module's ECR repository. Keep `run_redshift` false until those steps and
 the local AWS profile permissions are ready.
+
+### GitHub Actions ECR publishing
+
+The warehouse module also creates a GitHub OIDC provider and a publisher role
+whose trust is restricted to `dzumii/cdeBite` pushes to `main`. Its permissions
+are limited to uploading images to the runner ECR repository. After applying
+the module, set these GitHub repository variables:
+
+- `AWS_ECR_PUBLISH_ROLE_ARN`: `github_actions_ecr_publish_role_arn` output.
+- `ECR_REPOSITORY`: `ecr_repository_url` output.
+
+No AWS access keys or GitHub secrets are needed for image publishing. Pull
+requests remain build-only; a push to `main` publishes both the commit SHA and
+`latest` image tags after the validation job succeeds.

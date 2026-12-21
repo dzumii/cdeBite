@@ -80,6 +80,9 @@ resource "aws_security_group" "dbt_runner" {
   description = "Outbound-only security group for the on-demand dbt Fargate task."
   vpc_id      = data.aws_vpc.default.id
   egress      = []
+  lifecycle {
+    ignore_changes = [egress]
+  }
   tags        = merge(local.common_tags, { Purpose = "On-demand dbt runner" })
 }
 
@@ -126,15 +129,18 @@ resource "aws_iam_role" "redshift_s3_read" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Service = "redshift-serverless.amazonaws.com"
+        Service = [
+          "redshift-serverless.amazonaws.com",
+          "redshift.amazonaws.com",
+        ]
       }
       Action = "sts:AssumeRole"
       Condition = {
         StringEquals = {
           "aws:SourceAccount" = data.aws_caller_identity.current.account_id
         }
-        ArnLike = {
-          "aws:SourceArn" = "arn:aws:redshift-serverless:${var.aws_region}:${data.aws_caller_identity.current.account_id}:namespace/*"
+        StringLike = {
+          "sts:ExternalId" = "arn:aws:redshift:${var.aws_region}:${data.aws_caller_identity.current.account_id}:dbuser:serverless-${data.aws_caller_identity.current.account_id}-*/IAMR:${aws_iam_role.dbt_runner_task.name}"
         }
       }
     }]
@@ -230,6 +236,62 @@ resource "aws_ecr_repository" "dbt_runner" {
   encryption_configuration {
     encryption_type = "AES256"
   }
+}
+
+resource "aws_iam_openid_connect_provider" "github_actions" {
+  url            = "https://token.actions.githubusercontent.com"
+  client_id_list = ["sts.amazonaws.com"]
+  tags           = merge(local.common_tags, { Purpose = "GitHub Actions OIDC" })
+}
+
+resource "aws_iam_role" "github_actions_ecr_publish" {
+  name        = "${var.project_name}-github-ecr-publish"
+  description = "Allows the main-branch GitHub Actions workflow to publish the Redshift runner image."
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Federated = aws_iam_openid_connect_provider.github_actions.arn
+      }
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
+          "token.actions.githubusercontent.com:sub" = "repo:dzumii/cdeBite:ref:refs/heads/main"
+        }
+      }
+    }]
+  })
+  tags = merge(local.common_tags, { Purpose = "GitHub Actions ECR publishing" })
+}
+
+resource "aws_iam_role_policy" "github_actions_ecr_publish" {
+  name = "${var.project_name}-github-ecr-publish"
+  role = aws_iam_role.github_actions_ecr_publish.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "GetECRAuthorizationToken"
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+      {
+        Sid    = "PublishRunnerImage"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:CompleteLayerUpload",
+          "ecr:InitiateLayerUpload",
+          "ecr:PutImage",
+          "ecr:UploadLayerPart",
+        ]
+        Resource = aws_ecr_repository.dbt_runner.arn
+      },
+    ]
+  })
 }
 
 resource "aws_ecr_lifecycle_policy" "dbt_runner" {

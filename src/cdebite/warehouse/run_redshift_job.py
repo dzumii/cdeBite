@@ -4,7 +4,6 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import boto3
 import redshift_connector
@@ -42,25 +41,12 @@ def _validate_environment() -> dict[str, str]:
         "CDEBITE_REDSHIFT_COPY_ROLE_ARN": _required_environment(
             "CDEBITE_REDSHIFT_COPY_ROLE_ARN"
         ),
-        "CDEBITE_REDSHIFT_DB_ROLE": _required_environment(
-            "CDEBITE_REDSHIFT_DB_ROLE"
-        ),
     }
-    if not IDENTIFIER_PATTERN.fullmatch(values["CDEBITE_REDSHIFT_DB_ROLE"]):
-        raise ValueError("CDEBITE_REDSHIFT_DB_ROLE is not a valid Redshift role name")
     if not IDENTIFIER_PATTERN.fullmatch(values["CDEBITE_REDSHIFT_DATABASE"]):
         raise ValueError("CDEBITE_REDSHIFT_DATABASE is not a valid database name")
     if not ROLE_ARN_PATTERN.fullmatch(values["CDEBITE_REDSHIFT_COPY_ROLE_ARN"]):
         raise ValueError("CDEBITE_REDSHIFT_COPY_ROLE_ARN is not a valid IAM role ARN")
     return values
-
-
-def _activate_database_role(connection: Any, role_name: str) -> None:
-    cursor = connection.cursor()
-    try:
-        cursor.execute(f'SET ROLE "{role_name}"')
-    finally:
-        cursor.close()
 
 
 def run_redshift_job() -> list[dict[str, int | str]]:
@@ -85,7 +71,6 @@ def run_redshift_job() -> list[dict[str, int | str]]:
         sslmode="verify-full",
     )
     try:
-        _activate_database_role(connection, values["CDEBITE_REDSHIFT_DB_ROLE"])
         loaded_tables = load_staged_tables(
             session.client("s3"),
             connection,

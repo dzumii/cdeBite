@@ -1,4 +1,5 @@
 import pytest
+import yaml
 
 from cdebite.warehouse.redshift_access import ensure_redshift_access
 
@@ -44,6 +45,15 @@ class FakeSession:
         raise AssertionError(f"Unexpected client: {name}")
 
 
+def test_redshift_dbt_profile_relies_on_the_bootstrapped_user_role():
+    with open("dbt/profiles.yml", encoding="utf-8") as profile_file:
+        profile = yaml.safe_load(profile_file)
+
+    redshift = profile["cdebite_local"]["outputs"]["redshift"]
+
+    assert "role" not in redshift
+
+
 def test_ensure_redshift_access_creates_role_user_and_grants_copy_access():
     session = FakeSession()
 
@@ -59,16 +69,19 @@ def test_ensure_redshift_access_creates_role_user_and_grants_copy_access():
     )
 
     statements = session.data_api.statements
+    revoke_assumerole = "REVOKE ASSUMEROLE ON ALL FROM PUBLIC FOR ALL"
+    grant_assumerole = (
+        "GRANT ASSUMEROLE ON 'arn:aws:iam::123456789012:role/redshift-copy' "
+        'TO ROLE "cdebite_dbt" FOR COPY'
+    )
+    assert revoke_assumerole in statements
+    assert statements.index(revoke_assumerole) < statements.index(grant_assumerole)
     assert "CREATE ROLE \"cdebite_dbt\"" in statements
     assert (
         'CREATE USER "IAMR:cdebite-dbt-runner-task" PASSWORD DISABLE'
         in statements
     )
-    assert (
-        "GRANT ASSUMEROLE ON 'arn:aws:iam::123456789012:role/redshift-copy' "
-        'TO ROLE "cdebite_dbt" FOR COPY'
-        in statements
-    )
+    assert grant_assumerole in statements
     assert (
         'GRANT ROLE "cdebite_dbt" TO "IAMR:cdebite-dbt-runner-task"'
         in statements
