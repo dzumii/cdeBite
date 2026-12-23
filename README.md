@@ -1,13 +1,12 @@
 # CDEBite Data Platform
 
-A cost-conscious, multi-source analytics platform for CDEBite, an on-demand food delivery business. It joins transactional, event, telemetry, and operational data to support finance, delivery operations, and marketing analysis.
+This project is a cost-conscious, multi-source analytics platform for CDEBite, an on-demand food delivery business. It joins transactional, event, telemetry, and operational data to support finance, delivery operations, and marketing analysis.
 
-**Status:** working local-first prototype with a verified, opt-in Redshift Serverless path. The current submission includes source ingestion, local snapshots, DuckDB/dbt marts, a manual Airflow DAG, Terraform-managed AWS resources, and GitHub Actions validation plus ECR image publishing.
+**Deliverables:** This current submission includes source ingestion, local snapshots, DuckDB/dbt marts, a manual Airflow DAG, Terraform-managed AWS resources, and GitHub Actions validation plus ECR image publishing.
 
-**Project brief:** [project_brief.md](project_brief.md)
-**Implementation reference:** [IMPLEMENTATION_GUIDE.md](IMPLEMENTATION_GUIDE.md)
-**Step-by-step walkthrough and defense notes:** [docs/PROJECT_WALKTHROUGH.md](docs/PROJECT_WALKTHROUGH.md)
-**Management presentation:** [docs/CDEBite_Management_Briefing.pptx](docs/CDEBite_Management_Briefing.pptx)
+**Project Brief:** [project_brief.md](project_brief.md)
+
+**Management Presentation:** [docs/CDEBite_Management_Briefing.pptx](docs/CDEBite_Management_Briefing.pptx)
 
 ## Business Problem
 
@@ -59,7 +58,31 @@ flowchart LR
     CI --> ECR
 ```
 
-The Airflow DAG defaults to reusing snapshots and building locally. Source refresh, project S3 publication, and the Redshift/Fargate branch are separate opt-in parameters. A staging quality error stops downstream dbt work. The cloud path publishes only staged Parquet and manifests for loading; detailed telemetry remains in S3 unless an analytical need justifies more warehouse detail.
+Airflow runs the pipeline as a manually triggered DAG in Docker Compose. It reads
+PostgreSQL tables, source S3 Parquet, and Google Sheets into private local Parquet
+snapshots. By default, it reuses those snapshots rather than contacting every
+source again; set `refresh_sources` to `true` when you need current inputs. This
+keeps routine development repeatable, limits unnecessary API and database calls,
+and avoids making cloud access a prerequisite for local work.
+
+Python staging code then standardizes the snapshots into validated Parquet
+tables. If a staging quality check reports an error, the DAG stops before dbt
+runs, so broken inputs cannot silently flow into the marts. DuckDB provides an
+embedded local SQL engine with no separately managed warehouse, while dbt builds
+and tests the same project's staging models and Finance, Operations, and
+Marketing marts. This makes the default path inexpensive to run and
+straightforward to reproduce on a developer machine.
+
+Two cloud actions are available independently. `publish_raw_snapshots` copies
+the local source snapshots to the project's S3 bucket; it does not start a
+warehouse job. `run_redshift` instead publishes the validated staged Parquet and
+manifests, prepares Redshift access, and starts a one-shot Fargate task. That
+task loads the staged tables into Redshift Serverless and runs dbt against the
+Redshift target. It runs only after the local build succeeds, so the local
+result remains useful on its own and cloud compute is used only when explicitly
+requested. Sending standardized staging tables rather than every raw file keeps
+the warehouse focused on analytical inputs; detailed GPS and event telemetry
+stays in S3 unless a specific analytical need warrants loading it.
 
 ## Data Products
 
@@ -74,7 +97,7 @@ The Airflow DAG defaults to reusing snapshots and building locally. Source refre
 
 Financial amounts named `*_assumed` are provisional modeling assumptions, not approved accounting definitions. Contribution before courier bonus is calculated from modeled commission revenue less observed discount and approved refunds. It excludes allocated courier base pay and payment-processing fees.
 
-## Verified Results
+## Findings
 
 The following are observations from the supplied snapshot and runs on **2026-12-21**, not guarantees about future source contents:
 
@@ -90,7 +113,7 @@ The following are observations from the supplied snapshot and runs on **2026-12-
 
 The parity check compares aggregate counts, distinct keys, totals, and duplicate-grain results; it is not a full row-by-row checksum.
 
-## Reproduce Locally
+## How to Reproduce Locally
 
 ### Prerequisites
 
@@ -199,4 +222,3 @@ The warehouse uses a private Redshift Serverless workgroup in `eu-central-1`, 4 
 - The current Airflow DAG is manually triggered and local-first. Production scheduling, alerting, incremental source cursors, late-arrival backfills, and recovery procedures remain future work.
 - The observed dataset counts describe a supplied snapshot, not an always-current source.
 
-For implementation procedures and historical profiling notes, see [IMPLEMENTATION_GUIDE.md](IMPLEMENTATION_GUIDE.md). For the narrative and defense preparation, see [docs/PROJECT_WALKTHROUGH.md](docs/PROJECT_WALKTHROUGH.md).

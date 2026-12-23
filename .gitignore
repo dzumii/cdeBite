@@ -6,6 +6,9 @@ dbt/.user.yml
 dbt/target/
 dbt/logs/
 airflow/logs/
+IMPLEMENTATION_GUIDE.md
+forme.txt
+docs/build_management_deck.py
 
 # Terraform local state, plans, provider cache, and credentials
 **/.terraform/*
